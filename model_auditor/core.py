@@ -8,6 +8,7 @@ intervals.
 from __future__ import annotations
 
 import inspect
+import json
 import warnings
 from collections.abc import Mapping as _Mapping
 from collections.abc import Sequence as _Sequence
@@ -25,14 +26,23 @@ from numpy.typing import NDArray
 from sklearn.metrics import roc_curve
 from tqdm.auto import tqdm
 
+from model_auditor._comparisons import (
+    ContrastSpec,
+    contrast_estimate,
+    evaluate_contrasts,
+    hypothesis_metadata,
+    resolve_tests,
+    run_hypothesis,
+)
 from model_auditor._evaluation import (
-    ERROR_GROUPS,
-    evaluate_confidence_interval,
     evaluate_error_features,
     evaluate_feature,
+    evaluate_level,
     metric_parameters,
     metric_scale,
     metric_value,
+    prepare_feature_levels,
+    support_counts,
     validate_n_bootstraps,
 )
 from model_auditor._thresholds import (
@@ -42,13 +52,24 @@ from model_auditor._thresholds import (
 )
 from model_auditor.error_metrics import AuditorErrorMetric, OddsRatio
 from model_auditor.metric_inputs import (
+    BUILTIN_INPUTS,
+    CONFUSION_GROUPS,
     AuditorMetricInput,
     FalseNegatives,
     FalsePositives,
     TrueNegatives,
     TruePositives,
+    validate_metric_input,
 )
-from model_auditor.metrics import AuditorMetric
+from model_auditor.metrics import (
+    AuditorMetric,
+    BrierScore,
+    CalibrationIntercept,
+    CalibrationSlope,
+    LogLoss,
+    Prevalence,
+    validate_probabilities,
+)
 from model_auditor.schemas import (
     AuditorFeature,
     AuditorOutcome,
@@ -58,18 +79,23 @@ from model_auditor.schemas import (
     ErrorEvaluation,
     FeatureEvaluation,
     InferenceConfig,
+    LevelEvaluation,
     LevelMetric,
     ScoreEvaluation,
     ThresholdSpec,
 )
-from model_auditor.utils import collect_metric_inputs
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 
+# Reserved names, defined once. Base inputs are always present on evaluation
+# frames; confusion inputs are built in; decision inputs need a threshold.
 _BASE_INPUTS = frozenset({"_truth", "_pred", "_binary_pred"})
 _RESERVED_INPUT_NAMES = frozenset({*_BASE_INPUTS, "overall"})
+_CONFUSION_INPUTS = frozenset(CONFUSION_GROUPS)
+_DECISION_INPUTS = frozenset({"_binary_pred", *_CONFUSION_INPUTS})
+_RESERVED_FEATURE_NAMES = frozenset({*_RESERVED_INPUT_NAMES, *_CONFUSION_INPUTS})
 _REFERENCE_PREFIX = "__reference_"
 
 
@@ -159,36 +185,21 @@ class Auditor:
             scores: Optional score configurations; default None.
             outcome: Optional outcome configuration; requires data. Default None.
             metrics: Optional metric instances with distinct names; default None."""
-        # initialize data
         self.data: Optional[pd.DataFrame] = None if data is None else data.copy()
-
-        # initialize features
-        self.features: dict[str, AuditorFeature] = dict()
-        if features is not None:
-            for feature in features:
-                self.add_feature(**vars(feature))
-
-        # initialize scores
-        self.scores: dict[str, AuditorScore] = dict()
-        if scores is not None:
-            for score in scores:
-                self.add_score(**vars(score))
-
-        # initialize outcome
+        self.features: dict[str, AuditorFeature] = {}
+        self.scores: dict[str, AuditorScore] = {}
         self.outcome: Optional[AuditorOutcome] = None
+        self.metrics: list[AuditorMetric] = []
+        self._registered_inputs: dict[str, AuditorMetricInput] = {}
+        self._inputs: list[AuditorMetricInput] = []
+        for feature in features or []:
+            self.add_feature(feature.name, feature.label)
+        for score in scores or []:
+            self.add_score(score.name, score.label, score.threshold)
         if outcome is not None:
-            self.add_outcome(**vars(outcome))
-
-        # initialize registered metric inputs before metrics
-        self._registered_inputs: dict[str, AuditorMetricInput] = dict()
-
-        # initialize metrics
-        self.metrics: list[AuditorMetric] = list()
+            self.add_outcome(outcome.name, outcome.mapping)
         if metrics is not None:
             self.set_metrics(metrics)
-
-        # initialize attrs for later
-        self._inputs: list[AuditorMetricInput] = list()
 
     def add_data(self, data: pd.DataFrame) -> None:
         """Replace evaluation data with a pandas copy and clear the outcome registration.
@@ -224,16 +235,7 @@ class Auditor:
             with NaN estimates. Other levels are sorted after conversion to strings.
             Distinct values with the same string label are rejected during evaluation.
             Missing levels follow InferenceConfig.missing; the default excludes them."""
-        if name in {
-            "overall",
-            "_truth",
-            "_pred",
-            "_binary_pred",
-            "tp",
-            "tn",
-            "fp",
-            "fn",
-        }:
+        if name in _RESERVED_FEATURE_NAMES:
             raise ValueError(
                 f"Feature name {name!r} is reserved for evaluation columns."
             )
@@ -387,23 +389,11 @@ class Auditor:
             >>> result.metadata["metric_inputs"][0]["name"]
             'detected_event'"""
         instance = metric_input() if inspect.isclass(metric_input) else metric_input
-        name = getattr(instance, "name", None)
-        inputs = getattr(instance, "inputs", None)
-        if not isinstance(name, str) or not name:
-            raise ValueError("Metric input name must be a nonempty string.")
-        if not isinstance(getattr(instance, "label", None), str):
-            raise ValueError(f"Metric input {name!r} label must be a string.")
-        if not isinstance(inputs, (list, tuple)) or not all(
-            isinstance(item, str) for item in inputs
-        ):
-            raise ValueError(
-                f"Metric input {name!r} inputs must be a list of column names."
-            )
-        if not callable(getattr(instance, "data_transform", None)):
-            raise ValueError(f"Metric input {name!r} needs a callable data_transform.")
+        validate_metric_input(instance)
+        name = instance.name
         if name in _RESERVED_INPUT_NAMES or name.startswith(_REFERENCE_PREFIX):
             raise ValueError(f"Metric input name {name!r} is reserved.")
-        if name in collect_metric_inputs():
+        if name in BUILTIN_INPUTS:
             raise ValueError(f"Metric input name {name!r} is a built-in input.")
         if name in self._registered_inputs:
             raise ValueError(f"Metric input {name!r} is already registered.")
@@ -441,8 +431,8 @@ class Auditor:
         (including base columns) and the plain data columns needed. Non-strict
         resolution skips unknown names instead of raising.
         """
-        builtins = collect_metric_inputs()
-        registered = getattr(self, "_registered_inputs", {})
+        builtins = BUILTIN_INPUTS
+        registered = self._registered_inputs
         columns = set() if self.data is None else set(self.data.columns)
         pending = sorted(
             {name for metric in self.metrics for name in _input_dependencies(metric)}
@@ -493,7 +483,7 @@ class Auditor:
 
     def _requires_threshold(self) -> bool:
         _, names, _ = self._resolve_inputs(strict=False)
-        return bool(names & {"_binary_pred", "tp", "tn", "fp", "fn"})
+        return bool(names & _DECISION_INPUTS)
 
     def _metadata(
         self,
@@ -503,45 +493,44 @@ class Auditor:
         inference: InferenceConfig,
         cohort: Optional[str],
     ) -> dict[str, Any]:
-        outcome = getattr(self, "outcome", None)
-        return deepcopy(
-            {
-                "package_version": version("model-auditor"),
-                "metrics": [
-                    {
-                        "name": metric.name,
-                        "label": metric.label,
-                        "parameters": metric_parameters(metric),
-                    }
-                    for metric in self.metrics
-                ],
-                "score": score_name,
-                "threshold": asdict(threshold)
-                if isinstance(threshold, ConditionalThreshold)
-                else threshold,
-                "outcome": asdict(outcome) if outcome else None,
-                "cohort": cohort,
-                "n_bootstraps": n_bootstraps,
-                "inference": asdict(inference),
-                "interval_scope": "pointwise",
-                "estimand": "row_weighted_fixed_binary_predictions",
-                "selection_adjusted": False,
-                **(
-                    {
-                        "metric_inputs": [
-                            {
-                                "name": name,
-                                "class": f"{type(item).__module__}."
-                                f"{type(item).__qualname__}",
-                            }
-                            for name, item in self._registered_inputs.items()
-                        ]
-                    }
-                    if getattr(self, "_registered_inputs", None)
-                    else {}
-                ),
-            }
-        )
+        outcome = self.outcome
+        return {
+            "package_version": version("model-auditor"),
+            "metrics": [
+                {
+                    "name": metric.name,
+                    "label": metric.label,
+                    "parameters": metric_parameters(metric),
+                    "alias_of": getattr(metric, "alias_of", None),
+                }
+                for metric in self.metrics
+            ],
+            "score": score_name,
+            "threshold": asdict(threshold)
+            if isinstance(threshold, ConditionalThreshold)
+            else threshold,
+            "outcome": asdict(outcome) if outcome else None,
+            "cohort": cohort,
+            "n_bootstraps": n_bootstraps,
+            "inference": asdict(inference),
+            "interval_scope": "pointwise",
+            "estimand": "row_weighted_fixed_binary_predictions",
+            "selection_adjusted": False,
+            **(
+                {
+                    "metric_inputs": [
+                        {
+                            "name": name,
+                            "class": f"{type(item).__module__}."
+                            f"{type(item).__qualname__}",
+                        }
+                        for name, item in self._registered_inputs.items()
+                    ]
+                }
+                if self._registered_inputs
+                else {}
+            ),
+        }
 
     def add_intersection(
         self, name: str, features: list[str], label: Optional[str] = None
@@ -564,10 +553,6 @@ class Auditor:
             Any missing component makes the intersection missing; evaluation then
             applies InferenceConfig.missing. Only the owned data gains a column.
             Define intersections before inspecting results to avoid selection bias."""
-        import json
-
-        from model_auditor._evaluation import _prepare_feature_data
-
         if self.data is None or not features or len(set(features)) != len(features):
             raise ValueError(
                 "Provide data and a nonempty list of distinct feature columns."
@@ -575,7 +560,7 @@ class Auditor:
         if name in self.data:
             raise ValueError("Intersection name must not overwrite an existing column.")
         for feature in features:
-            _prepare_feature_data(self.data, feature)
+            prepare_feature_levels(self.data, feature)
         self.add_feature(name, label)
         valid = self.data[features].notna().all(axis=1)
         values = (
@@ -754,37 +739,22 @@ class Auditor:
         )
         error_eval.metadata["estimand"] = "confusion_membership_enrichment_vs_rest"
 
-        # Global dataset size used as the denominator for all % overall calculations.
-        # Computed from the full data slice, before any per-feature dropna.
-        global_total_n = len(data_slice)
-        error_eval.global_total_n = global_total_n
-
+        error_eval.global_total_n = len(data_slice)
         metric = error_metric if error_metric is not None else OddsRatio()
         error_eval.metadata["error_metric"] = metric.name
-
-        # Each set of resamples serves all four groups and every feature that
-        # keeps the same rows. Groups and support keys are created first to keep
-        # TP, TN, FP, FN order.
-        for group_col in ERROR_GROUPS:
+        by_group = evaluate_error_features(
+            data_slice, list(eval_features.values()), metric, n_bootstraps, inference
+        )
+        for group_col, by_feature in by_group.items():
             error_eval.groups[group_col] = ScoreEvaluation(
                 name=group_col,
                 label=group_col.upper(),
+                features={name: result for name, (result, _) in by_feature.items()},
                 metadata=deepcopy(error_eval.metadata),
             )
-            error_eval.support_data[group_col] = {}
-        by_feature = evaluate_error_features(
-            data=data_slice,
-            features=list(eval_features.values()),
-            metric=metric,
-            n_bootstraps=n_bootstraps,
-            inference=inference,
-            global_total_n=global_total_n,
-        )
-        for feature_name, by_group in by_feature.items():
-            for group_col, (feature_eval, support) in by_group.items():
-                error_eval.groups[group_col].features[feature_name] = feature_eval
-                error_eval.support_data[group_col][feature_name] = support
-
+            error_eval.support_data[group_col] = {
+                name: support for name, (_, support) in by_feature.items()
+            }
         return error_eval
 
     def evaluate_calibration(
@@ -824,16 +794,6 @@ class Auditor:
             not uncertainty in mean predicted scores or simultaneous calibration bands.
             Intercept/slope fits can return NaN for boundary probabilities, missing
             classes or failed fits; slope also requires variation and no separation."""
-        from model_auditor._evaluation import _prepare_feature_data, evaluate_level
-        from model_auditor.metrics import (
-            BrierScore,
-            CalibrationIntercept,
-            CalibrationSlope,
-            LogLoss,
-            Prevalence,
-            validate_probabilities,
-        )
-
         if isinstance(bins, bool) or not isinstance(bins, int) or bins < 1:
             raise ValueError("bins must be a positive integer.")
         config = inference or InferenceConfig()
@@ -848,7 +808,6 @@ class Auditor:
             bins=bins,
             estimand="binary_probability_calibration",
         )
-        summary.metadata = deepcopy(metadata)
         metrics = [BrierScore(), LogLoss(), CalibrationIntercept(), CalibrationSlope()]
         metadata["metrics"] = [
             {"name": metric.name, "parameters": getattr(metric, "parameters", {})}
@@ -861,7 +820,7 @@ class Auditor:
             summary.features[feature.name] = evaluate_feature(
                 metrics, data, feature, n_bootstraps, config
             )
-            full, _ = _prepare_feature_data(data, feature.name, config.missing)
+            full, _ = prepare_feature_levels(data, feature.name, config.missing)
             for name, group in full.groupby(feature.name, observed=True):
                 indices = np.minimum(
                     np.searchsorted(edges, group["_pred"], side="right") - 1, bins - 1
@@ -913,8 +872,6 @@ class Auditor:
         Raises:
             ValueError: Invalid thresholds, probabilities, data, truth or registrations.
                 Any configured score threshold is also validated."""
-        from model_auditor.metrics import validate_probabilities
-
         _, _, data, _ = self._prepare_evaluation(
             score_name, None, None, require_threshold=False
         )
@@ -1070,17 +1027,6 @@ class Auditor:
             ...     "sensitivity"
             ... ].hypothesis.decision
             'reject_null'"""
-        from model_auditor._comparisons import (
-            ContrastSpec,
-            contrast_estimate,
-            evaluate_contrasts,
-            hypothesis_metadata,
-            resolve_tests,
-            run_hypothesis,
-        )
-        from model_auditor._evaluation import _prepare_feature_data, support_counts
-        from model_auditor.schemas import LevelEvaluation
-
         if contrast not in {"difference", "ratio"} or not self.metrics:
             raise ValueError("Choose difference or ratio and configure metrics first.")
         validate_n_bootstraps(n_bootstraps)
@@ -1152,7 +1098,7 @@ class Auditor:
             )
 
         for feature in features.values():
-            data, categories = _prepare_feature_data(
+            data, categories = prepare_feature_levels(
                 paired, feature.name, config.missing
             )
             fe = FeatureEvaluation(
@@ -1298,16 +1244,6 @@ class Auditor:
             test non-inferiority, then superiority only if the first rejects.
             Only the requested feature is returned. FPR/FNR contrasts compare
             class-conditional rates, without implying causal fairness."""
-        from model_auditor._comparisons import (
-            ContrastSpec,
-            contrast_estimate,
-            evaluate_contrasts,
-            hypothesis_metadata,
-            resolve_tests,
-        )
-        from model_auditor._evaluation import _prepare_feature_data, support_counts
-        from model_auditor.schemas import LevelEvaluation
-
         if contrast not in {"difference", "ratio"} or not self.metrics:
             raise ValueError("Choose difference or ratio and configure metrics first.")
         validate_n_bootstraps(n_bootstraps)
@@ -1335,7 +1271,7 @@ class Auditor:
         self._collect_inputs()
         data = self._apply_inputs(data)
         full_n = len(data)
-        data, categories = _prepare_feature_data(data, feature, config.missing)
+        data, categories = prepare_feature_levels(data, feature, config.missing)
         if reference not in set(data[feature].astype(str)):
             raise ValueError("Reference must be an observed feature level.")
         result = ScoreEvaluation(score_name, f"{feature} vs {reference}")
@@ -1681,16 +1617,7 @@ class Auditor:
         self._inputs, _, _ = self._resolve_inputs(strict=True)
 
     def _apply_inputs(self, data: pd.DataFrame) -> pd.DataFrame:
-        """
-        Method to apply the metric input functions (collected with .collect_inputs())
-        to the target data to prepare it for metric calculation
-
-        Args:
-            data (pd.DataFrame): Dataframe to add input columns to
-
-        Returns:
-            pd.DataFrame: Transformed dataframe with metric input columns
-        """
+        """Apply the inputs from _collect_inputs() to a private frame, in order."""
         for metric_input in self._inputs:
             rows = len(data)
             data = metric_input.data_transform(data)
@@ -1758,11 +1685,7 @@ class Auditor:
         _, input_names, input_columns = self._resolve_inputs(strict=False)
         if inference is not None and inference.cluster is not None:
             if inference.cluster in {
-                *_RESERVED_INPUT_NAMES,
-                "tp",
-                "tn",
-                "fp",
-                "fn",
+                *_RESERVED_FEATURE_NAMES,
                 *(input_names - set(input_columns)),
                 *self._registered_inputs,
             }:
@@ -1811,9 +1734,3 @@ class Auditor:
             **self.features,
         }
         return score, threshold, data, features
-
-    def _evaluate_confidence_interval(
-        self, data: pd.DataFrame, n_bootstraps: int
-    ) -> dict[str, tuple[float, float]]:
-        """Calculate bootstrap intervals for the configured eligible metrics."""
-        return evaluate_confidence_interval(self.metrics, data, n_bootstraps)

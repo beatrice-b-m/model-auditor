@@ -116,22 +116,6 @@ def test_forwarded_plot_arguments_are_discoverable(method, renderer):
     assert method.__qualname__ in inspect.getdoc(renderer)
 
 
-# Field docstrings longer than one line. Later PRs trim each to one line (the
-# full text belongs in the class Args or Attributes section) and remove its
-# entry here; do not add new entries. LevelMetric.interval's one-liner must keep
-# "pointwise bounds", which validation/typing/editor_workflows.py asserts.
-_MULTILINE_FIELD_DOCSTRINGS_PENDING_TRIM = frozenset(
-    {
-        "model_auditor.plotting.schemas.PlotterData.labels",
-        "model_auditor.plotting.schemas.PlotterData.ids",
-        "model_auditor.plotting.schemas.PlotterData.colors",
-        "model_auditor.plotting.schemas.HItem.query",
-        "model_auditor.plotting.schemas.HLevel.items",
-        "model_auditor.plotting.schemas.Hierarchy.levels",
-    }
-)
-
-
 def documented_names(docstring):
     """Return the names listed in Google-style Args or Attributes sections."""
     names = set()
@@ -166,13 +150,9 @@ def test_dataclass_fields_have_source_hover_documentation(module_name):
             assert following.value.value.strip(), qualname
             if len(following.value.value.strip().splitlines()) > 1:
                 multiline.add(qualname)
-    pending = {
-        name
-        for name in _MULTILINE_FIELD_DOCSTRINGS_PENDING_TRIM
-        if name.rsplit(".", 2)[0] == module_name
-    }
-    assert multiline <= pending, f"trim to one line: {sorted(multiline - pending)}"
-    assert pending <= multiline, f"drop from allowlist: {sorted(pending - multiline)}"
+    # The class Args/Attributes hold the full text; field docstrings are hovers.
+    # LevelMetric.interval's must keep "pointwise bounds" (editor_workflows.py).
+    assert not multiline, f"trim to one line: {sorted(multiline)}"
 
 
 def test_help_and_exports_work_without_loading_optional_renderers():

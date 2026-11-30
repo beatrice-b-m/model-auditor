@@ -11,7 +11,8 @@ from typing import Callable, Optional, Union
 import pandas as pd
 
 from model_auditor.plotting.schemas import Hierarchy, HItem, HLevel, PlotterData
-from model_auditor.schemas import AuditorScore, ThresholdSpec
+
+Aggregator = Union[str, Callable[[pd.DataFrame], float]]
 
 
 class HierarchyPlotter:
@@ -23,7 +24,10 @@ class HierarchyPlotter:
             copies it, so caller edits before compilation are visible.
         aggregator: pandas score-Series aggregation name or callable receiving a
             whole group DataFrame and returning a scalar; default "median".
-        score: Optional AuditorScore. Without it, colors are None and compile warns.
+        score_column: Optional score column name. Without it, colors are None and
+            compile warns.
+        score_label: Color-scale title for compiled output; set_score() defaults it
+            to the column name.
 
     Notes:
         This compiler creates no figure and does not require Plotly or Matplotlib.
@@ -44,9 +48,10 @@ class HierarchyPlotter:
         """Initialize the HierarchyPlotter with default settings."""
         self.features: Optional[Hierarchy] = None
         self.data: Optional[pd.DataFrame] = None
-        self.aggregator: Union[str, Callable[[pd.DataFrame], float]] = "median"
+        self.aggregator: Aggregator = "median"
 
-        self.score: Optional[AuditorScore] = None
+        self.score_column: Optional[str] = None
+        self.score_label: Optional[str] = None
 
     def set_data(self, data: pd.DataFrame) -> None:
         """Retain the source DataFrame by reference for later compilation.
@@ -79,9 +84,7 @@ class HierarchyPlotter:
                 "unrecognized type for features, please pass a list of strings or a predefined Hierarchy() object"
             )
 
-    def set_aggregator(
-        self, method: Union[str, Callable[[pd.DataFrame], float]]
-    ) -> None:
+    def set_aggregator(self, method: Aggregator) -> None:
         """Set the scalar statistic used for node colors; initial default is "median".
 
         Args:
@@ -92,25 +95,15 @@ class HierarchyPlotter:
                 callback exceptions occur at compile time; no copy of method is made."""
         self.aggregator = method
 
-    def set_score(
-        self,
-        name: str,
-        label: Optional[str] = None,
-        threshold: Optional[ThresholdSpec] = None,
-    ) -> None:
-        """Sets the score column used by the plotter
+    def set_score(self, name: str, label: Optional[str] = None) -> None:
+        """Set the score column aggregated into node colors.
 
         Args:
-            name (str): Name of the score column
-            label (Optional[str], optional): Label of the score column. Defaults to None
-            (plot will just use the column name).
-            threshold (Optional[ThresholdSpec], optional): Scalar or conditional
-            threshold retained as metadata only; it does not binarize scores.
-            Defaults to None.
-        """
-        self.score = AuditorScore(
-            name=name, label=label if label is not None else name, threshold=threshold
-        )
+            name: Score column name.
+            label: Color-scale title stored on PlotterData.color_label; defaults to
+                name."""
+        self.score_column = name
+        self.score_label = label if label is not None else name
 
     def compile(self, container: str) -> PlotterData:
         """Compile root-first node arrays without creating or displaying a figure.
@@ -122,6 +115,7 @@ class HierarchyPlotter:
         Returns:
             New PlotterData with parallel arrays in depth-first order. Values are row
             counts; colors use the configured aggregation, or None without a score.
+            color_label holds the set_score() label, or None without a score.
             pandas group ordering applies, including unobserved categorical nodes.
             Null single-feature levels are omitted; composite items stringify values
             joined by " & ", including missing components. Root counts include all rows.
@@ -138,157 +132,95 @@ class HierarchyPlotter:
             rows. This is a visualization hierarchy, not Auditor subgroup evaluation."""
         if self.features is None:
             raise ValueError("Please set features with .set_features() first")
-
-        datasource = self._prepare_datasource()
-        data = PlotterData()
-
-        if self.score is not None:
-            if isinstance(self.aggregator, str):
-                container_agg: float = float(
-                    datasource[self.score.name].agg(self.aggregator)
-                )
-            else:
-                container_agg: float = self.aggregator(datasource)
-
-            data.add(
-                label=container,
-                node_id=container,
-                parent="",
-                value=len(datasource),
-                color=container_agg,
-            )
-
-        else:
-            warnings.warn("No score specified. Color values will not be computed.")
-            data.add(
-                label=container,
-                node_id=container,
-                parent="",
-                value=len(datasource),
-            )
-
-        return self._recursive_record(
-            data=data, datasource=datasource, parent_id=container, idx=0
-        )
-
-    def _recursive_record(
-        self, data: PlotterData, datasource: pd.DataFrame, parent_id: str, idx: int
-    ) -> PlotterData:
-        """Recursively build plotter data by traversing the hierarchy levels.
-
-        Args:
-            data: PlotterData object to append nodes to.
-            datasource: DataFrame subset for the current hierarchy branch.
-            parent_id: ID of the parent node in the hierarchy.
-            idx: Current index in the hierarchy levels.
-
-        Returns:
-            Updated PlotterData with nodes for current and child levels.
-        """
-        assert self.features is not None  # validated by compile()
-        if idx >= len(self.features.levels):
-            return data
-        level: HLevel = self.features.levels[idx]
-        # init a list to track valid features for this level
-        level_features: list[HItem] = []
-        for item in level.items:
-            # if the item has no query then include it
-            if item.query is None:
-                level_features.append(item)
-
-            # otherwise, include it if the feature query evaluates to true for the *entire* datasource
-            elif all(datasource.eval(item.query).tolist()):  # type: ignore
-                level_features.append(item)
-
-        # if this level has only 1 valid item, group by its column
-        if len(level_features) == 1:
-            keys: pd.Series = datasource[level_features[0].name]
-
-        # otherwise, group by the items' values joined into one composite key.
-        # The key is a Series, not a column, so caller columns are never shadowed.
-        elif len(level_features) > 1:
-            keys = datasource[[i.name for i in level_features]].apply(
-                lambda row: " & ".join(row.values.astype(str)), axis=1
-            )
-
-        # if this level has 0 valid items, return
-        else:
-            return data
-
-        count_dict: dict[str, int] = (
-            datasource.groupby(keys, as_index=True, observed=False).size().to_dict()
-        )
-
-        if self.score is not None:
-            # group the df by the current feature and get its frequency and agg metric
-            if not isinstance(self.score, AuditorScore):
-                raise TypeError(f"Expected AuditorScore, got {type(self.score)}")
-
-            if isinstance(self.aggregator, str):
-                # built-in aggregators
-                agg_dict: dict[str, float] = (
-                    datasource.groupby(keys, as_index=True, observed=False)[
-                        self.score.name
-                    ]
-                    .agg(self.aggregator)
-                    .to_dict()
-                )
-
-            else:
-                # custom aggregators (pass entire df here instead of just the score series)
-                agg_dict = {
-                    key: self.aggregator(group)
-                    for key, group in datasource.groupby(keys, observed=False)
-                }
-
-        # extract the count dict keys to get the levels for the current feature
-        feature_levels: list[str] = list(count_dict.keys())
-
-        # format the parent_id + feature levels into trace identifiers
-        id_dict: dict[str, str] = {
-            feature_level: f"{parent_id}${feature_level}"
-            for feature_level in count_dict.keys()
-        }
-
-        for feature_level in feature_levels:
-            # add the current feature data
-            if self.score is not None:
-                data.add(
-                    label=feature_level,
-                    node_id=id_dict[feature_level],
-                    parent=parent_id,
-                    value=count_dict[feature_level],
-                    color=agg_dict[feature_level],
-                )
-
-            else:
-                data.add(
-                    label=feature_level,
-                    node_id=id_dict[feature_level],
-                    parent=parent_id,
-                    value=count_dict[feature_level],
-                )
-
-            # if this isn't the last feature in the stack, get the subset of data for this feature and recurse
-            if idx < (len(self.features.levels) - 1):
-                data = self._recursive_record(
-                    data=data,
-                    datasource=datasource.loc[keys == feature_level, :].copy(),
-                    parent_id=id_dict[feature_level],
-                    idx=idx + 1,
-                )
-
-        return data
-
-    def _prepare_datasource(self) -> pd.DataFrame:
-        """Internal function used to prepare the datasource for plotting
-
-        Raises:
-            ValueError: If data has not been added with .set_data() first
-
-        Returns:
-            pd.DataFrame: Prepared data source
-        """
         if self.data is None:
             raise ValueError("Please set data with .set_data() first")
-        return self.data.copy()
+        return _compile_hierarchy(
+            data=self.data,
+            hierarchy=self.features,
+            container=container,
+            score_column=self.score_column,
+            aggregator=self.aggregator,
+            score_label=self.score_label,
+        )
+
+
+def _compile_hierarchy(
+    data: pd.DataFrame,
+    hierarchy: Hierarchy,
+    container: str,
+    score_column: Optional[str],
+    aggregator: Aggregator,
+    score_label: Optional[str] = None,
+) -> PlotterData:
+    """Compile node arrays; see HierarchyPlotter.compile for the contract.
+
+    Args:
+        data: Source rows; copied, never modified.
+        hierarchy: Levels to walk, root to leaf.
+        container: Root label and ID.
+        score_column: Column aggregated into colors, or None for no colors.
+        aggregator: pandas aggregation name or whole-group callable.
+        score_label: Color-scale title; defaults to score_column."""
+    if score_column is None:
+        warnings.warn("No score specified. Color values will not be computed.")
+
+    def color(group: pd.DataFrame) -> Optional[float]:
+        if score_column is None:
+            return None
+        if isinstance(aggregator, str):
+            return float(group[score_column].agg(aggregator))
+        return aggregator(group)
+
+    def record(datasource: pd.DataFrame, parent_id: str, idx: int) -> None:
+        if idx >= len(hierarchy.levels):
+            return
+        # An item applies to a branch only if its query holds for every row.
+        items = [
+            item
+            for item in hierarchy.levels[idx].items
+            if item.query is None or all(datasource.eval(item.query).tolist())
+        ]
+        if not items:
+            return
+        if len(items) == 1:
+            keys: pd.Series = datasource[items[0].name]
+        else:
+            # A Series key, not a column, so caller columns are never shadowed.
+            keys = datasource[[item.name for item in items]].apply(
+                lambda row: " & ".join(map(str, row.values)), axis=1
+            )
+
+        grouped = datasource.groupby(keys, observed=False)
+        counts = grouped.size()
+        if score_column is None:
+            colors = dict.fromkeys(counts.index)
+        elif isinstance(aggregator, str):
+            colors = grouped[score_column].agg(aggregator).to_dict()
+        else:
+            # Custom aggregators receive the whole group frame.
+            colors = {key: aggregator(group) for key, group in grouped}
+
+        for level, count in counts.to_dict().items():
+            node_id = f"{parent_id}${level}"
+            result.add(
+                label=level,
+                node_id=node_id,
+                parent=parent_id,
+                value=count,
+                color=colors[level],
+            )
+            record(datasource.loc[keys == level, :], node_id, idx + 1)
+
+    datasource = data.copy()
+    result = PlotterData()
+    if score_column is not None:
+        result.color_label = score_label if score_label is not None else score_column
+    result.add(
+        label=container,
+        node_id=container,
+        parent="",
+        value=len(datasource),
+        color=color(datasource),
+    )
+    record(datasource, container, 0)
+    return result

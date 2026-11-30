@@ -12,6 +12,8 @@ it is optional for custom inputs, because evaluation only calls data_transform.
 Register custom inputs with Auditor.register_metric_input().
 """
 
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Protocol, Union, runtime_checkable
 
 import pandas as pd
@@ -234,3 +236,43 @@ class FalseNegatives(AuditorMetricInput):
             (data["_truth"] == 1.0) & (data["_binary_pred"] == 0.0)
         ).astype(int)
         return data
+
+
+CONFUSION_GROUPS = ("tp", "tn", "fp", "fn")
+"""Built-in confusion indicator names, in the order results report them."""
+
+BUILTIN_INPUTS: Mapping[str, type[AuditorMetricInput]] = MappingProxyType(
+    {
+        cls.name: cls
+        for cls in (TruePositives, TrueNegatives, FalsePositives, FalseNegatives)
+    }
+)
+"""Built-in metric inputs by name; read-only."""
+
+
+def validate_metric_input(metric_input: object) -> None:
+    """Check the structure of a metric input instance.
+
+    Args:
+        metric_input: Instance to check. Name policy (reserved, built-in or
+            duplicate names) is the Auditor's and is not checked here.
+
+    Raises:
+        ValueError: The name is not a nonempty string, the label is not a
+            string, inputs is not a list or tuple of strings, or data_transform
+            is not callable.
+    """
+    name = getattr(metric_input, "name", None)
+    inputs = getattr(metric_input, "inputs", None)
+    if not isinstance(name, str) or not name:
+        raise ValueError("Metric input name must be a nonempty string.")
+    if not isinstance(getattr(metric_input, "label", None), str):
+        raise ValueError(f"Metric input {name!r} label must be a string.")
+    if not isinstance(inputs, (list, tuple)) or not all(
+        isinstance(item, str) for item in inputs
+    ):
+        raise ValueError(
+            f"Metric input {name!r} inputs must be a list of column names."
+        )
+    if not callable(getattr(metric_input, "data_transform", None)):
+        raise ValueError(f"Metric input {name!r} needs a callable data_transform.")
