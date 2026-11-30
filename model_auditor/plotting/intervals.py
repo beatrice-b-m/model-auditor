@@ -42,7 +42,6 @@ _INTERVAL_STATUS_MESSAGES = {
     "too_many_invalid_resamples": "too many invalid resamples",
     "degenerate_distribution": "degenerate resampling distribution",
     "insufficient_clusters": "too few clusters for resampling",
-    "conditional_on_valid_resamples": "conditional on valid resamples",
 }
 
 
@@ -240,16 +239,30 @@ def _resolve_metric_key(
     )
 
 
-def _get_metric_display_label(metric_key: str, feval: FeatureEvaluation) -> str:
-    """Return the display label for a metric, falling back to its key.
+def _partition_levels(
+    candidates: list[tuple[str, LevelEvaluation]], metric_key: str
+) -> tuple[list[tuple[str, LevelEvaluation, LevelMetric]], list[str]]:
+    """Split levels carrying the metric into plotted rows and omission notes.
 
-    Looks up the label from the first level that contains the metric.
-    """
-    for leval in feval.levels.values():
+    Args:
+        candidates: (name, level) pairs in display order.
+        metric_key: Internal metric name.
+
+    Returns:
+        Plotted (name, level, metric) rows and "name: reason" strings for levels
+        whose metric has no drawable interval. Levels without the metric are
+        skipped."""
+    plotted: list[tuple[str, LevelEvaluation, LevelMetric]] = []
+    omitted: list[str] = []
+    for name, leval in candidates:
         lm = leval.metrics.get(metric_key)
-        if lm is not None:
-            return lm.label
-    return metric_key
+        if lm is None:
+            continue
+        if _is_plottable_level(lm):
+            plotted.append((name, leval, lm))
+        else:
+            omitted.append(f"{name}: {_describe_omission(lm)}")
+    return plotted, omitted
 
 
 def _extract_level_counts(
@@ -344,29 +357,9 @@ def _format_level_annotation(
     return "\n".join(fragments)
 
 
-# -- Figure sizing constants for interval plots --------------------------
-# Height scales linearly with the number of plotted levels so every level
-# gets consistent vertical space.  Width is fixed.
-_INTERVAL_PLOT_WIDTH = 8.0
-_INTERVAL_PLOT_HEIGHT_PER_LEVEL = 0.55
-_INTERVAL_PLOT_MIN_HEIGHT = 2.5
-
-
 def _interval_plot_figsize(n_levels: int) -> tuple[float, float]:
-    """Compute figure dimensions for an interval plot.
-
-    Args:
-        n_levels: Number of levels that will be rendered (including an
-            ``Overall`` comparator if present).
-
-    Returns:
-        ``(width, height)`` tuple suitable for ``plt.subplots(figsize=...)``.
-    """
-    height = max(
-        _INTERVAL_PLOT_MIN_HEIGHT,
-        n_levels * _INTERVAL_PLOT_HEIGHT_PER_LEVEL,
-    )
-    return (_INTERVAL_PLOT_WIDTH, height)
+    """Return (width, height) inches: 8 wide, 0.55 per level, at least 2.5 high."""
+    return (8.0, max(2.5, n_levels * 0.55))
 
 
 def plot_metric_intervals(
@@ -378,62 +371,19 @@ def plot_metric_intervals(
     include_sample_size: bool = True,
     include_class_balance: bool = True,
 ) -> dict[str, tuple[Figure, Axes]]:
-    """Create interval plots for a metric across feature levels.
-
-    Implements ``ScoreEvaluation.plot_metric_intervals``, which documents the
-    full contract.
-
-    For each selected feature, produces one matplotlib figure with an
-    error-bar per level: the point marks the metric estimate (score) and
-    the whiskers extend to stored analytic or bootstrap CI bounds.
-
-    By default each feature subplot prepends an ``Overall`` comparator
-    level (drawn from the ``"overall"`` synthetic feature when present)
-    so subgroup performance can be read against the global baseline in
-    the same figure.  The standalone ``"overall"`` feature is never
-    rendered as its own subplot.
-
-    Levels without plottable CI data (nonfinite score, missing interval,
-    nonfinite bounds, or reversed bounds) are explicitly listed with their
-    status rather than silently disappearing.
+    """Implement ScoreEvaluation.plot_metric_intervals, which documents the contract.
 
     Args:
-        evaluation: ScoreEvaluation to render without mutation.
-        metric: Metric to plot.  Matched first by exact name, then by
-            label.  Example: ``"sensitivity"`` or ``"Sensitivity"``.
-        feature_names: Feature names to include.  ``None`` plots all
-            features except the synthetic ``"overall"`` feature.
-            Passing ``"overall"`` in this list has no effect (it is
-            silently filtered out).
-        include_overall: If ``True`` (default) and an ``"overall"``
-            feature is present, prepend an ``Overall`` level to each
-            feature subplot for visual comparison.
-        rotate_plots: If ``False`` (default), error bars are horizontal
-            (metric on x-axis, levels on y-axis).  If ``True``, error
-            bars are vertical (levels on x-axis, metric on y-axis).
-        include_sample_size: If ``True`` (default), annotate each level
-            with its sample size as ``"N: {n} ({pct_of_overall}%)"``
-            (``NA`` placeholders when counts are unavailable).  In
-            horizontal mode the annotations are left-aligned at a
-            consistent x-position to the left of the class labels.
-        include_class_balance: If ``True`` (default), annotate each
-            level with its positive-class count as
-            ``"N Pos: {n_pos} ({pct_positive}%)"`` (``NA`` placeholders
-            when counts are unavailable).
+        evaluation: ScoreEvaluation to render; see the method's self.
+        metric: See ScoreEvaluation.plot_metric_intervals.
+        feature_names: See ScoreEvaluation.plot_metric_intervals.
+        include_overall: See ScoreEvaluation.plot_metric_intervals.
+        rotate_plots: See ScoreEvaluation.plot_metric_intervals.
+        include_sample_size: See ScoreEvaluation.plot_metric_intervals.
+        include_class_balance: See ScoreEvaluation.plot_metric_intervals.
 
     Returns:
-        Dictionary mapping feature name to
-        ``(matplotlib.figure.Figure, matplotlib.axes.Axes)`` tuples,
-        one entry per selected feature in selected/stored order. Does not
-        mutate results or show figures. Callers own the figures and should
-        close them with matplotlib.pyplot.close(fig) after use.
-
-    Raises:
-        ImportError: If matplotlib is not installed.
-        ValueError: If ``self.features`` is empty, ``feature_names``
-            contains unknown names, no plottable features remain after
-            filtering ``"overall"``, or the metric is not found in any
-            selected feature."""
+        Feature name to (Figure, Axes), as the method documents."""
     try:
         import matplotlib.pyplot as plt
     except ImportError as exc:
@@ -474,9 +424,6 @@ def plot_metric_intervals(
     overall_leval: Optional[LevelEvaluation] = None
     if "overall" in evaluation.features:
         overall_leval = evaluation.features["overall"].levels.get("Overall")
-    overall_lm: Optional[LevelMetric] = None
-    if overall_leval is not None:
-        overall_lm = overall_leval.metrics.get(metric_key)
     n_overall: Optional[int] = None
     if overall_leval is not None:
         n_overall, _, _ = _extract_level_counts(overall_leval)
@@ -484,49 +431,13 @@ def plot_metric_intervals(
     plots: dict[str, tuple] = {}
     for fname in selected_features:
         feval = evaluation.features[fname]
-
-        # Collect plottable entries as parallel lists.
-        # Level insertion order is preserved so the plot matches
-        # the row order of to_dataframe().
-        plot_names: list[str] = []
-        plot_scores: list[float] = []
-        plot_lowers: list[float] = []
-        plot_uppers: list[float] = []
-        plot_levals: list[LevelEvaluation] = []
-
-        # Prepend Overall comparator when requested and CI data exists.
-        if (
-            include_overall
-            and overall_leval is not None
-            and overall_lm is not None
-            and _is_plottable_level(overall_lm)
-        ):
-            lower, upper = overall_lm.interval  # type: ignore[misc]
-            plot_names.append("Overall")
-            plot_scores.append(float(overall_lm.score))
-            plot_lowers.append(lower)
-            plot_uppers.append(upper)
-            plot_levals.append(overall_leval)
-
-        for level_name, leval in feval.levels.items():
-            lm = leval.metrics.get(metric_key)
-            if lm is not None and _is_plottable_level(lm):
-                lower, upper = lm.interval  # type: ignore[misc]
-                plot_names.append(level_name)
-                plot_scores.append(float(lm.score))
-                plot_lowers.append(lower)
-                plot_uppers.append(upper)
-                plot_levals.append(leval)
-
-        omitted = []
+        # Level insertion order is kept, so rows match to_dataframe().
         candidates = list(feval.levels.items())
         if include_overall and overall_leval is not None:
             candidates.insert(0, ("Overall", overall_leval))
-        for name, level in candidates:
-            lm = level.metrics.get(metric_key)
-            if lm is not None and not _is_plottable_level(lm):
-                omitted.append(f"{name}: {_describe_omission(lm)}")
-        if not plot_names:
+        plotted, omitted = _partition_levels(candidates, metric_key)
+
+        if not plotted:
             fig, ax = plt.subplots()
             ax.axis("off")
             ax.set_title(f"{feval.label}: {metric_key}")
@@ -540,92 +451,42 @@ def plot_metric_intervals(
             plots[fname] = (fig, ax)
             continue
 
-        metric_label = _get_metric_display_label(metric_key, feval)
-        fig, ax = plt.subplots(figsize=_interval_plot_figsize(len(plot_names)))
-
-        # Percentile CIs need not contain the original-sample estimate. Draw
-        # whiskers about an in-interval anchor, and draw the estimate separately.
-        anchors = np.clip(plot_scores, plot_lowers, plot_uppers)
-        errors = [(anchors - plot_lowers).tolist(), (plot_uppers - anchors).tolist()]
-        if not rotate_plots:
-            import matplotlib.transforms as mtransforms
-
-            # Horizontal: metric value on x-axis, levels on y-axis.
-            y = list(range(len(plot_names)))
-            (points,) = ax.plot(plot_scores, y, "o")
-            ax.errorbar(
-                x=anchors,
-                y=y,
-                xerr=errors,
-                fmt="none",
-                ecolor=points.get_color(),
-                capsize=4,
-            )
-            ax.set_yticks(y)
-            ax.set_yticklabels(plot_names)
-            # Invert y so the first level appears at the top, matching
-            # the row order of to_dataframe().
-            ax.invert_yaxis()
-            ax.set_xlabel(metric_label)
-            ax.set_title(f"{feval.label}: {metric_label}")
-
-            if include_sample_size or include_class_balance:
-                # Place all annotations at a fixed x in axes coordinates
-                # (left of the y-axis class labels) with y in data
-                # coordinates so each annotation aligns with its level.
-                ann_transform = mtransforms.blended_transform_factory(
-                    ax.transAxes, ax.transData
-                )
-                # Negative axes-x places annotations left of the plot
-                # area, to the left of the y-tick class labels.
-                ann_x = -0.02
-                renderer = fig.canvas.get_renderer()
-                label_width = (
-                    max(
-                        label.get_window_extent(renderer).width
-                        for label in ax.get_yticklabels()
-                    )
-                    * 72
-                    / fig.dpi
-                )
-
-                for i, ann_leval in enumerate(plot_levals):
-                    n_lev, n_pos_lev, n_neg_lev = _extract_level_counts(ann_leval)
-                    text = _format_level_annotation(
-                        n_lev,
+        # The label comes from the feature's first level carrying the metric.
+        metric_label = next(
+            (
+                lm.label
+                for leval in feval.levels.values()
+                if (lm := leval.metrics.get(metric_key)) is not None
+            ),
+            metric_key,
+        )
+        names = [name for name, _, _ in plotted]
+        scores = [float(lm.score) for _, _, lm in plotted]
+        lowers = [lm.interval[0] for _, _, lm in plotted]  # type: ignore[index]
+        uppers = [lm.interval[1] for _, _, lm in plotted]  # type: ignore[index]
+        texts: list[str] = []
+        if include_sample_size or include_class_balance:
+            for _, leval, _ in plotted:
+                n_level, n_pos, n_neg = _extract_level_counts(leval)
+                texts.append(
+                    _format_level_annotation(
+                        n_level,
                         n_overall,
-                        n_pos_lev,
-                        n_neg_lev,
+                        n_pos,
+                        n_neg,
                         include_sample_size,
                         include_class_balance,
                     )
-                    if text:
-                        ax.annotate(
-                            text,
-                            xy=(ann_x, y[i]),
-                            xycoords=ann_transform,
-                            xytext=(-label_width - 8, 0),
-                            textcoords="offset points",
-                            ha="right",
-                            va="center",
-                            fontsize=7,
-                        )
+                )
+
+        fig, ax = plt.subplots(figsize=_interval_plot_figsize(len(plotted)))
+        ax.set_title(f"{feval.label}: {metric_label}")
+        if rotate_plots:
+            _draw_rotated(ax, names, scores, lowers, uppers, metric_label)
         else:
-            # Rotated: levels on x-axis, metric value on y-axis.
-            x = list(range(len(plot_names)))
-            (points,) = ax.plot(x, plot_scores, "o")
-            ax.errorbar(
-                x=x,
-                y=anchors,
-                yerr=errors,
-                fmt="none",
-                ecolor=points.get_color(),
-                capsize=4,
+            _draw_horizontal(
+                fig, ax, names, scores, lowers, uppers, metric_label, texts
             )
-            ax.set_xticks(x)
-            ax.set_xticklabels(plot_names, rotation=45, ha="right")
-            ax.set_ylabel(metric_label)
-            ax.set_title(f"{feval.label}: {metric_label}")
 
         if omitted:
             fig.text(
@@ -633,25 +494,93 @@ def plot_metric_intervals(
             )
         _layout_interval_figure(fig, ax, rotate_plots, bool(omitted))
 
-        if rotate_plots and (include_sample_size or include_class_balance):
+        if rotate_plots and texts:
             # Stack after layout so collision detection uses final geometry.
-            texts: list[str] = []
-            for ann_leval in plot_levals:
-                n_lev, n_pos_lev, n_neg_lev = _extract_level_counts(ann_leval)
-                texts.append(
-                    _format_level_annotation(
-                        n_lev,
-                        n_overall,
-                        n_pos_lev,
-                        n_neg_lev,
-                        include_sample_size,
-                        include_class_balance,
-                    )
-                )
             # Start above both the estimate and its interval, including
             # percentile intervals that do not contain the point estimate.
-            _stack_annotations(ax, fig, x, np.maximum(plot_scores, plot_uppers), texts)
+            x = list(range(len(names)))
+            _stack_annotations(ax, fig, x, np.maximum(scores, uppers), texts)
 
         plots[fname] = (fig, ax)
 
     return plots
+
+
+def _whiskers(
+    scores: list[float], lowers: list[float], uppers: list[float]
+) -> tuple[np.ndarray, list[list[float]]]:
+    """Return whisker anchors and (below, above) error lengths.
+
+    Percentile CIs need not contain the original-sample estimate, so whiskers
+    are drawn about the estimate clipped into its interval."""
+    anchors = np.clip(scores, lowers, uppers)
+    return anchors, [(anchors - lowers).tolist(), (uppers - anchors).tolist()]
+
+
+def _draw_horizontal(
+    fig: Figure,
+    ax: Axes,
+    names: list[str],
+    scores: list[float],
+    lowers: list[float],
+    uppers: list[float],
+    metric_label: str,
+    texts: list[str],
+) -> None:
+    """Draw estimates on x and levels on y, with annotations left of the labels."""
+    import matplotlib.transforms as mtransforms
+
+    anchors, errors = _whiskers(scores, lowers, uppers)
+    y = list(range(len(names)))
+    (points,) = ax.plot(scores, y, "o")
+    ax.errorbar(
+        x=anchors, y=y, xerr=errors, fmt="none", ecolor=points.get_color(), capsize=4
+    )
+    ax.set_yticks(y)
+    ax.set_yticklabels(names)
+    # Invert y so the first level is at the top, matching to_dataframe().
+    ax.invert_yaxis()
+    ax.set_xlabel(metric_label)
+    if not texts:
+        return
+
+    # Fixed axes-x (left of the y-tick labels) with data-y per level.
+    transform = mtransforms.blended_transform_factory(ax.transAxes, ax.transData)
+    renderer = fig.canvas.get_renderer()
+    label_width = (
+        max(label.get_window_extent(renderer).width for label in ax.get_yticklabels())
+        * 72
+        / fig.dpi
+    )
+    for level_y, text in zip(y, texts):
+        if text:
+            ax.annotate(
+                text,
+                xy=(-0.02, level_y),
+                xycoords=transform,
+                xytext=(-label_width - 8, 0),
+                textcoords="offset points",
+                ha="right",
+                va="center",
+                fontsize=7,
+            )
+
+
+def _draw_rotated(
+    ax: Axes,
+    names: list[str],
+    scores: list[float],
+    lowers: list[float],
+    uppers: list[float],
+    metric_label: str,
+) -> None:
+    """Draw levels on x and estimates on y; annotations are stacked after layout."""
+    anchors, errors = _whiskers(scores, lowers, uppers)
+    x = list(range(len(names)))
+    (points,) = ax.plot(x, scores, "o")
+    ax.errorbar(
+        x=x, y=anchors, yerr=errors, fmt="none", ecolor=points.get_color(), capsize=4
+    )
+    ax.set_xticks(x)
+    ax.set_xticklabels(names, rotation=45, ha="right")
+    ax.set_ylabel(metric_label)
