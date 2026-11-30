@@ -13,7 +13,7 @@ import warnings
 from collections.abc import Mapping as _Mapping
 from collections.abc import Sequence as _Sequence
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from functools import partial
 from graphlib import CycleError, TopologicalSorter
 from importlib.metadata import version
@@ -55,10 +55,6 @@ from model_auditor.metric_inputs import (
     BUILTIN_INPUTS,
     CONFUSION_GROUPS,
     AuditorMetricInput,
-    FalseNegatives,
-    FalsePositives,
-    TrueNegatives,
-    TruePositives,
     validate_metric_input,
 )
 from model_auditor.metrics import (
@@ -127,6 +123,54 @@ def _cycle_message(error: CycleError) -> str:
     )
 
 
+@dataclass(frozen=True)
+class _InputPlan:
+    """Metric inputs resolved once per call, in dependency order.
+
+    ``error`` holds the first problem strict resolution would raise; analyses
+    that apply inputs call check() after validating data, so error order is
+    unchanged.
+    """
+
+    providers: tuple[AuditorMetricInput, ...]
+    names: frozenset[str]
+    data_columns: tuple[str, ...]
+    error: Optional[str] = None
+
+    @property
+    def needs_decisions(self) -> bool:
+        """Whether any input reached needs binary predictions."""
+        return bool(self.names & _DECISION_INPUTS)
+
+    def check(self) -> None:
+        """Raise the first unknown-name, collision or cycle problem, if any."""
+        if self.error is not None:
+            raise ValueError(self.error)
+
+    def apply(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Run each provider's data_transform on a private frame, in order."""
+        for metric_input in self.providers:
+            rows = len(data)
+            data = metric_input.data_transform(data)
+            if (
+                not isinstance(data, pd.DataFrame)
+                or len(data) != rows
+                or metric_input.name not in data.columns
+            ):
+                raise ValueError(
+                    f"Metric input {metric_input.name!r} data_transform must return "
+                    f"a DataFrame with the same rows and a {metric_input.name!r} column."
+                )
+        return data
+
+
+_CONFUSION_PLAN = _InputPlan(
+    providers=tuple(BUILTIN_INPUTS[name]() for name in CONFUSION_GROUPS),
+    names=frozenset({*_BASE_INPUTS, *_CONFUSION_INPUTS}),
+    data_columns=(),
+)
+
+
 class Auditor:
     """Evaluate fixed binary predictions overall and within registered subgroups.
 
@@ -191,7 +235,6 @@ class Auditor:
         self.outcome: Optional[AuditorOutcome] = None
         self.metrics: list[AuditorMetric] = []
         self._registered_inputs: dict[str, AuditorMetricInput] = {}
-        self._inputs: list[AuditorMetricInput] = []
         for feature in features or []:
             self.add_feature(feature.name, feature.label)
         for score in scores or []:
@@ -422,16 +465,13 @@ class Auditor:
         entries. Instances are shared, not copied."""
         return MappingProxyType(dict(self._registered_inputs))
 
-    def _resolve_inputs(
-        self, *, strict: bool
-    ) -> tuple[list[AuditorMetricInput], set[str], list[str]]:
+    def _input_plan(self) -> _InputPlan:
         """Resolve the transitive input closure of the configured metrics.
 
-        Returns the input providers in dependency order, every name reached
-        (including base columns) and the plain data columns needed. Non-strict
-        resolution skips unknown names instead of raising.
+        Unknown names, registered inputs that collide with a data column or
+        feature, and cycles are recorded on the plan rather than raised, so
+        column discovery can run before data validation.
         """
-        builtins = BUILTIN_INPUTS
         registered = self._registered_inputs
         columns = set() if self.data is None else set(self.data.columns)
         pending = sorted(
@@ -440,6 +480,7 @@ class Auditor:
         seen: set[str] = set()
         providers: dict[str, AuditorMetricInput] = {}
         data_columns: list[str] = []
+        error: Optional[str] = None
         while pending:
             name = pending.pop(0)
             if name in seen:
@@ -447,25 +488,23 @@ class Auditor:
             seen.add(name)
             if name in _BASE_INPUTS:
                 continue
-            if name in builtins:
-                provider = builtins[name]()
+            if name in BUILTIN_INPUTS:
+                provider = BUILTIN_INPUTS[name]()
             elif name in registered:
-                if strict and name in columns:
-                    raise ValueError(
+                if error is None and name in columns:
+                    error = (
                         f"Registered metric input {name!r} matches a data column; "
                         "rename the input or the column."
                     )
-                if strict and name in self.features:
-                    raise ValueError(
-                        f"Registered metric input {name!r} matches a feature name."
-                    )
+                if error is None and name in self.features:
+                    error = f"Registered metric input {name!r} matches a feature name."
                 provider = registered[name]
             elif name in columns:
                 data_columns.append(name)
                 continue
-            elif strict:
-                raise ValueError(f"Unknown metric input {name!r}.")
             else:
+                if error is None:
+                    error = f"Unknown metric input {name!r}."
                 continue
             providers[name] = provider
             pending.extend(provider.inputs)
@@ -475,15 +514,15 @@ class Auditor:
         }
         try:
             order = list(TopologicalSorter(graph).static_order())
-        except CycleError as error:
-            if strict:
-                raise ValueError(_cycle_message(error)) from None
+        except CycleError as cycle:
+            error = error or _cycle_message(cycle)
             order = list(providers)
-        return [providers[name] for name in order], seen, data_columns
-
-    def _requires_threshold(self) -> bool:
-        _, names, _ = self._resolve_inputs(strict=False)
-        return bool(names & _DECISION_INPUTS)
+        return _InputPlan(
+            tuple(providers[name] for name in order),
+            frozenset(seen),
+            tuple(data_columns),
+            error,
+        )
 
     def _metadata(
         self,
@@ -622,15 +661,17 @@ class Auditor:
                 "Please define at least one metric with .set_metrics() first"
             )
         inference = inference or InferenceConfig()
+        plan = self._input_plan()
         score, threshold, data_slice, eval_features = self._prepare_evaluation(
             score_name,
             threshold,
             n_bootstraps,
             inference=inference,
-            require_threshold=self._requires_threshold(),
+            require_threshold=plan.needs_decisions,
+            plan=plan,
         )
-        self._collect_inputs()
-        data_slice = self._apply_inputs(data_slice)
+        plan.check()
+        data_slice = plan.apply(data_slice)
 
         score_eval: ScoreEvaluation = ScoreEvaluation(
             name=score.name,
@@ -725,7 +766,7 @@ class Auditor:
         score, threshold, data_slice, eval_features = self._prepare_evaluation(
             score_name, threshold, n_bootstraps, inference=inference
         )
-        self._add_confusion_columns(data_slice)
+        data_slice = _CONFUSION_PLAN.apply(data_slice)
 
         score_label = score.label if score.label is not None else score.name
         error_eval = ErrorEvaluation(
@@ -1042,22 +1083,25 @@ class Auditor:
             direction=direction,
         )
         config = inference or InferenceConfig()
+        plan = self._input_plan()
         _, threshold, left, features = self._prepare_evaluation(
             score_name,
             threshold,
             n_bootstraps,
             inference=config,
-            require_threshold=self._requires_threshold(),
+            require_threshold=plan.needs_decisions,
+            plan=plan,
         )
         _, reference_threshold, right, _ = self._prepare_evaluation(
             reference_score,
             reference_threshold,
             n_bootstraps,
             inference=config,
-            require_threshold=self._requires_threshold(),
+            require_threshold=plan.needs_decisions,
+            plan=plan,
         )
-        self._collect_inputs()
-        left, right = self._apply_inputs(left), self._apply_inputs(right)
+        plan.check()
+        left, right = plan.apply(left), plan.apply(right)
         # Positional pairing remains valid even with duplicate DataFrame indices.
         left = left.reset_index(drop=True)
         right = right.reset_index(drop=True)
@@ -1089,7 +1133,7 @@ class Auditor:
             reference = boot.copy()
             reference["_pred"] = boot["__reference_score"]
             reference["_binary_pred"] = boot["__reference_binary"]
-            return boot, self._apply_inputs(reference)
+            return boot, plan.apply(reference)
 
         def paired_contrast(metric, pair):
             boot, reference = pair
@@ -1259,17 +1303,19 @@ class Auditor:
             direction=direction,
         )
         config = inference or InferenceConfig()
+        plan = self._input_plan()
         _, threshold, data, features = self._prepare_evaluation(
             score_name,
             threshold,
             n_bootstraps,
             inference=config,
-            require_threshold=self._requires_threshold(),
+            require_threshold=plan.needs_decisions,
+            plan=plan,
         )
         if feature not in self.features:
             raise ValueError("Register the comparison feature first.")
-        self._collect_inputs()
-        data = self._apply_inputs(data)
+        plan.check()
+        data = plan.apply(data)
         full_n = len(data)
         data, categories = prepare_feature_levels(data, feature, config.missing)
         if reference not in set(data[feature].astype(str)):
@@ -1549,16 +1595,6 @@ class Auditor:
             self, score_name, feature_names, bins, density, split_classes
         )
 
-    def _evaluation_columns(self, threshold: Optional[ThresholdSpec]) -> list[str]:
-        """Return base evaluation columns, including conditional-threshold feature."""
-        column_list: list[str] = [*self.features.keys(), "_truth"]
-        if (
-            isinstance(threshold, ConditionalThreshold)
-            and threshold.feature not in column_list
-        ):
-            column_list.append(threshold.feature)
-        return column_list
-
     def _prepare_score_roc_curve(
         self,
         score_name: str,
@@ -1608,50 +1644,6 @@ class Auditor:
         )
         return score, fpr, tpr, thresholds
 
-    def _collect_inputs(self) -> None:
-        """Collect built-in and registered inputs the metrics need, in dependency order.
-
-        Raises:
-            ValueError: An input name is unknown, a registered input collides with
-                a data column or feature, or inputs form a dependency cycle."""
-        self._inputs, _, _ = self._resolve_inputs(strict=True)
-
-    def _apply_inputs(self, data: pd.DataFrame) -> pd.DataFrame:
-        """Apply the inputs from _collect_inputs() to a private frame, in order."""
-        for metric_input in self._inputs:
-            rows = len(data)
-            data = metric_input.data_transform(data)
-            if (
-                not isinstance(data, pd.DataFrame)
-                or len(data) != rows
-                or metric_input.name not in data.columns
-            ):
-                raise ValueError(
-                    f"Metric input {metric_input.name!r} data_transform must return "
-                    f"a DataFrame with the same rows and a {metric_input.name!r} column."
-                )
-        return data
-
-    def _add_confusion_columns(self, data: pd.DataFrame) -> pd.DataFrame:
-        """Add tp/tn/fp/fn indicator columns to a DataFrame in-place.
-
-        Requires '_truth' and '_binary_pred' columns to already be present.
-
-        Args:
-            data: DataFrame to augment.
-
-        Returns:
-            The same DataFrame with tp, tn, fp, fn integer columns added.
-        """
-        for input_type in (
-            TruePositives,
-            TrueNegatives,
-            FalsePositives,
-            FalseNegatives,
-        ):
-            input_type().data_transform(data)
-        return data
-
     def _prepare_evaluation(
         self,
         score_name: str,
@@ -1660,10 +1652,15 @@ class Auditor:
         *,
         inference: Optional[InferenceConfig] = None,
         require_threshold: bool = True,
+        plan: Optional[_InputPlan] = None,
     ) -> tuple[
         AuditorScore, Optional[ThresholdSpec], pd.DataFrame, dict[str, AuditorFeature]
     ]:
-        """Validate evaluation inputs and prepare a private slice for either analysis."""
+        """Validate evaluation inputs and prepare a private slice for either analysis.
+
+        The slice holds features, truth, any conditional-threshold feature,
+        cluster column and the plain data columns the metric inputs need.
+        """
         validate_n_bootstraps(n_bootstraps)
         if self.data is None:
             raise ValueError("Please add data with .add_data() first")
@@ -1681,8 +1678,14 @@ class Auditor:
         score = self.scores[score_name]
         if require_threshold or threshold is not None or score.threshold is not None:
             threshold = resolve_threshold(score, threshold)
-        columns = self._evaluation_columns(threshold)
-        _, input_names, input_columns = self._resolve_inputs(strict=False)
+        columns = [*self.features, "_truth"]
+        if (
+            isinstance(threshold, ConditionalThreshold)
+            and threshold.feature not in columns
+        ):
+            columns.append(threshold.feature)
+        plan = plan or self._input_plan()
+        input_names, input_columns = plan.names, plan.data_columns
         if inference is not None and inference.cluster is not None:
             if inference.cluster in {
                 *_RESERVED_FEATURE_NAMES,
