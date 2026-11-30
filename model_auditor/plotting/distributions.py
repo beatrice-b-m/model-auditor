@@ -9,6 +9,8 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray as _NDArray
 
+from model_auditor._evaluation import prepare_feature_levels
+
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
@@ -127,9 +129,7 @@ def plot_score_distributions(
     plots: dict[str, tuple] = {}
 
     for fname in selected_features:
-        from model_auditor._evaluation import _prepare_feature_data
-
-        _prepare_feature_data(auditor.data, fname)
+        prepare_feature_levels(auditor.data, fname)
         feature = auditor.features[fname]
         feature_label = feature.label if feature.label is not None else feature.name
         feature_col = feature.name

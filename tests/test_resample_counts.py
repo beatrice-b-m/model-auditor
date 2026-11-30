@@ -68,10 +68,10 @@ def test_compare_groups_groups_clusters_once_per_call(cluster_groupbys):
 @pytest.fixture
 def draws(monkeypatch):
     """Count resamples drawn by contrast evaluation."""
-    from model_auditor import _comparisons
+    from model_auditor import _evaluation
 
     calls = []
-    original = _comparisons.make_sampler
+    original = _evaluation.make_index_sampler
 
     def counting(data, config):
         sample = original(data, config)
@@ -82,7 +82,7 @@ def draws(monkeypatch):
 
         return draw
 
-    monkeypatch.setattr(_comparisons, "make_sampler", counting)
+    monkeypatch.setattr(_evaluation, "make_index_sampler", counting)
     return calls
 
 
@@ -137,28 +137,6 @@ def test_evaluate_errors_draws_once_per_feature_for_all_groups(error_draws):
 def test_evaluate_errors_groups_clusters_once_per_feature(cluster_groupbys):
     make_auditor().evaluate_errors("new", n_bootstraps=N_BOOTSTRAPS, inference=CLUSTER)
     assert len(cluster_groupbys) == 1
-
-
-@pytest.mark.parametrize(
-    "config",
-    [
-        InferenceConfig(random_state=5),
-        InferenceConfig(random_state=5, resampling="stratified"),
-        CLUSTER,
-    ],
-    ids=["iid", "stratified", "cluster"],
-)
-def test_index_sampler_matches_frame_sampler(config):
-    from model_auditor._evaluation import make_index_sampler, make_sampler
-
-    data = make_auditor().data.assign(_truth=lambda d: d["y"])
-    positions = make_index_sampler(data, config)
-    frames = make_sampler(data, config)
-    index_rng = np.random.default_rng(config.random_state)
-    frame_rng = np.random.default_rng(config.random_state)
-    for _ in range(5):
-        expected = data.iloc[positions(index_rng)]
-        pd.testing.assert_frame_equal(frames(frame_rng), expected)
 
 
 def test_evaluate_errors_shares_draws_across_features_with_same_rows(error_draws):

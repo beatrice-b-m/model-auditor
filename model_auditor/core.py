@@ -36,13 +36,13 @@ from model_auditor._comparisons import (
 )
 from model_auditor._evaluation import (
     ERROR_GROUPS,
-    _prepare_feature_data,
     evaluate_error_features,
     evaluate_feature,
     evaluate_level,
     metric_parameters,
     metric_scale,
     metric_value,
+    prepare_feature_levels,
     support_counts,
     validate_n_bootstraps,
 )
@@ -574,7 +574,7 @@ class Auditor:
         if name in self.data:
             raise ValueError("Intersection name must not overwrite an existing column.")
         for feature in features:
-            _prepare_feature_data(self.data, feature)
+            prepare_feature_levels(self.data, feature)
         self.add_feature(name, label)
         valid = self.data[features].notna().all(axis=1)
         values = (
@@ -849,7 +849,7 @@ class Auditor:
             summary.features[feature.name] = evaluate_feature(
                 metrics, data, feature, n_bootstraps, config
             )
-            full, _ = _prepare_feature_data(data, feature.name, config.missing)
+            full, _ = prepare_feature_levels(data, feature.name, config.missing)
             for name, group in full.groupby(feature.name, observed=True):
                 indices = np.minimum(
                     np.searchsorted(edges, group["_pred"], side="right") - 1, bins - 1
@@ -1127,7 +1127,7 @@ class Auditor:
             )
 
         for feature in features.values():
-            data, categories = _prepare_feature_data(
+            data, categories = prepare_feature_levels(
                 paired, feature.name, config.missing
             )
             fe = FeatureEvaluation(
@@ -1300,7 +1300,7 @@ class Auditor:
         self._collect_inputs()
         data = self._apply_inputs(data)
         full_n = len(data)
-        data, categories = _prepare_feature_data(data, feature, config.missing)
+        data, categories = prepare_feature_levels(data, feature, config.missing)
         if reference not in set(data[feature].astype(str)):
             raise ValueError("Reference must be an observed feature level.")
         result = ScoreEvaluation(score_name, f"{feature} vs {reference}")
