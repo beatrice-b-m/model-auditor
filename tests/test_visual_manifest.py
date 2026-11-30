@@ -28,6 +28,16 @@ def test_complete_bundle_includes_verifiable_executable_inputs(bundle):
     assert (bundle / PERFORMANCE_TABLES_NEUTRAL.slug / "example.py").is_file()
 
 
+def test_required_browser_cannot_be_disabled(tmp_path):
+    with pytest.raises(RuntimeError, match="required but disabled"):
+        build_gallery(
+            [PERFORMANCE_TABLES_NEUTRAL],
+            tmp_path,
+            verify_browser=False,
+            require_browser=True,
+        )
+
+
 def test_bundle_sources_are_limited_to_the_gallery(bundle):
     manifest = json.loads((bundle / "manifest.json").read_text())
     files = [entry["file"] for entry in manifest["source_files"]]
