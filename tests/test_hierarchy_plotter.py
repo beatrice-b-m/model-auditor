@@ -57,3 +57,35 @@ def test_composite_hierarchy_preserves_caller_data():
         result = plotter.compile("All")
     assert result.labels == ["All", "A & B", "A & C"]
     pd.testing.assert_frame_equal(data, before)
+
+
+def test_composite_level_does_not_overwrite_a_caller_column_named_temp_feature():
+    # A composite level used to be written into a "_temp_feature" column, which
+    # replaced a caller column of that name for every deeper level.
+    data = pd.DataFrame(
+        {
+            "a": ["A", "A", "A"],
+            "b": ["B", "B", "C"],
+            "_temp_feature": ["x", "y", "y"],
+            "score": [1.0, 2.0, 3.0],
+        }
+    )
+    plotter = HierarchyPlotter()
+    plotter.set_data(data)
+    plotter.set_features(
+        Hierarchy([HLevel([HItem("a"), HItem("b")]), HLevel([HItem("_temp_feature")])])
+    )
+    plotter.set_score("score")
+    plotter.set_aggregator(lambda group: list(group.columns) == list(data.columns))
+    result = plotter.compile("All")
+    assert result.ids == [
+        "All",
+        "All$A & B",
+        "All$A & B$x",
+        "All$A & B$y",
+        "All$A & C",
+        "All$A & C$y",
+    ]
+    assert result.values == [3, 2, 1, 1, 1, 1]
+    # Custom aggregators see only the caller's columns.
+    assert all(result.colors)
