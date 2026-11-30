@@ -12,14 +12,14 @@ outcomes at each level of aggregation, with their DataFrame exports.
 from __future__ import annotations
 
 from collections.abc import Mapping as _Mapping
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Optional, Union
 
 import numpy as np
 import pandas as pd
 
-from model_auditor._styling import _apply_tier_styling
-from model_auditor._styling import style_dataframe as _style_error_table
+from model_auditor import _tables
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -417,31 +417,16 @@ class LevelEvaluation:
             name=metric_name, label=metric_label, score=metric_score
         )
 
-    def update_intervals(
-        self, metric_intervals: dict[str, tuple[float, float]]
-    ) -> None:
-        """Update confidence intervals for existing metrics.
-
-        Args:
-            metric_intervals: Dictionary mapping metric names to (lower, upper) bounds.
-
-        Raises:
-            KeyError: A requested level or metric is absent.
-
-        Notes:
-            Mutates interval fields in place without changing diagnostic statuses.
-            Updates are not transactional: earlier entries can change before an error."""
-        for metric_name, confidence_interval in metric_intervals.items():
-            self.metrics[metric_name].interval = confidence_interval
+    def _rows(self) -> list[tuple[str, LevelEvaluation]]:
+        return [(self.name, self)]
 
     def to_dataframe(
-        self, n_decimals: int = 3, add_index: bool = False, metric_labels: bool = False
+        self, n_decimals: int = 3, metric_labels: bool = False
     ) -> pd.DataFrame:
         """Convert level evaluation to a pandas DataFrame.
 
         Args:
             n_decimals: Decimal places for display; default 3. Estimates are unchanged.
-            add_index: Ignored; default False, retained for API compatibility.
             metric_labels: Use display labels if True; default False uses stable IDs.
 
         Returns:
@@ -450,32 +435,12 @@ class LevelEvaluation:
             A tested comparison metric adds a "<metric> test" column after it,
             such as "reject_null (p=0.012)".
         """
-        metric_data: dict[str, str] = dict()
-        for metric in self.metrics.values():
-            # get the key name for the current metric (label if metric_labels is True)
-            metric_key: str = metric.label if metric_labels else metric.name
-
-            if metric.interval is not None:
-                metric_data[metric_key] = (
-                    f"{metric.score:.{n_decimals}f} ({metric.interval[0]:.{n_decimals}f}, {metric.interval[1]:.{n_decimals}f})"
-                )
-            elif isinstance(metric.score, float):
-                metric_data[metric_key] = f"{metric.score:.{n_decimals}f}"
-            else:
-                # integer scores (default to comma delimited for now)
-                metric_data[metric_key] = f"{metric.score:,}"
-            if metric.hypothesis is not None:
-                metric_data[f"{metric_key} test"] = metric.hypothesis.summary(
-                    n_decimals
-                )
-
-        return pd.DataFrame(metric_data, index=[self.name])
+        return _tables.format_table(self._rows(), n_decimals, metric_labels)
 
     def style_dataframe(
         self,
         n_decimals: int = 3,
         metric_labels: bool = False,
-        include_count_metrics: bool = False,
         low_color: str = "#f8d7da",
         medium_color: str = "#fff3cd",
         high_color: str = "#d4edda",
@@ -489,8 +454,6 @@ class LevelEvaluation:
         Args:
             n_decimals: Decimal places for display; default 3. Estimates are unchanged.
             metric_labels: Use display labels if True; default False uses stable IDs.
-            include_count_metrics: False (default) excludes counts from ranks. True
-                permits them, but a known higher/lower direction is still required.
             low_color: Low-tier background; default #f8d7da.
             medium_color: Middle-tier background; default #fff3cd.
             high_color: Background color for high performance tier; default #d4edda.
@@ -504,34 +467,14 @@ class LevelEvaluation:
         Raises:
             ImportError: The optional styling dependency is unavailable.
         """
-        # Build the display DataFrame (same as to_dataframe)
-        display_df = self.to_dataframe(
-            n_decimals=n_decimals, metric_labels=metric_labels
-        )
-
-        # Build parallel numeric DataFrame for styling decisions
-        numeric_data = {}
-        metric_names = []
-        for metric in self.metrics.values():
-            metric_key = metric.label if metric_labels else metric.name
-            numeric_data[metric_key] = metric.score
-            metric_names.append(metric_key)
-        numeric_df = pd.DataFrame(numeric_data, index=[self.name])
-
-        # Apply tier styling
-        return _apply_tier_styling(
-            display_df=display_df,
-            numeric_df=numeric_df,
-            metric_names=metric_names,
-            include_count_metrics=include_count_metrics,
-            low_color=low_color,
-            medium_color=medium_color,
-            high_color=high_color,
-            rank=rank,
-            directions={
-                m.label if metric_labels else m.name: m.direction
-                for m in self.metrics.values()
-            },
+        return _tables.style_table(
+            self._rows(),
+            n_decimals,
+            metric_labels,
+            low_color,
+            medium_color,
+            high_color,
+            rank,
         )
 
 
@@ -596,22 +539,8 @@ class FeatureEvaluation:
             )
             self.levels[level_name] = level_eval
 
-    def update_intervals(
-        self, level_name: str, metric_intervals: dict[str, tuple[float, float]]
-    ) -> None:
-        """Update confidence intervals for metrics at a specific level.
-
-        Args:
-            level_name: Name of the level to update.
-            metric_intervals: Dictionary mapping metric names to (lower, upper) bounds.
-
-        Raises:
-            KeyError: A requested level or metric is absent.
-
-        Notes:
-            Mutates interval fields in place without changing diagnostic statuses.
-            Updates are not transactional: earlier entries can change before an error."""
-        self.levels[level_name].update_intervals(metric_intervals=metric_intervals)
+    def _rows(self) -> list[tuple[str, LevelEvaluation]]:
+        return [(level.name, level) for level in self.levels.values()]
 
     def to_dataframe(
         self, n_decimals: int = 3, add_index: bool = False, metric_labels: bool = False
@@ -627,22 +556,15 @@ class FeatureEvaluation:
             New DataFrame of formatted strings with levels in dictionary order
             as rows and metrics as columns. Does not mutate stored estimates.
         """
-        data: list[pd.DataFrame] = []
-        for level_data in self.levels.values():
-            data.append(
-                level_data.to_dataframe(
-                    n_decimals=n_decimals, metric_labels=metric_labels
-                )
-            )
-
-        frame = pd.concat(data, axis=0) if data else pd.DataFrame()
-        return pd.concat({self.label: frame}) if add_index else frame
+        rows = self._rows()
+        if add_index:
+            rows = [((self.label, key), level) for key, level in rows]
+        return _tables.format_table(rows, n_decimals, metric_labels)
 
     def style_dataframe(
         self,
         n_decimals: int = 3,
         metric_labels: bool = False,
-        include_count_metrics: bool = False,
         low_color: str = "#f8d7da",
         medium_color: str = "#fff3cd",
         high_color: str = "#d4edda",
@@ -656,8 +578,6 @@ class FeatureEvaluation:
         Args:
             n_decimals: Decimal places for display; default 3. Estimates are unchanged.
             metric_labels: Use display labels if True; default False uses stable IDs.
-            include_count_metrics: False (default) excludes counts from ranks. True
-                permits them, but a known higher/lower direction is still required.
             low_color: Low-tier background; default #f8d7da.
             medium_color: Middle-tier background; default #fff3cd.
             high_color: Background color for high performance tier; default #d4edda.
@@ -671,40 +591,14 @@ class FeatureEvaluation:
         Raises:
             ImportError: The optional styling dependency is unavailable.
         """
-        # Build the display DataFrame (same as to_dataframe)
-        display_df = self.to_dataframe(
-            n_decimals=n_decimals, metric_labels=metric_labels
-        )
-
-        # Build parallel numeric DataFrame for styling decisions
-        numeric_data_list = []
-        metric_names = set()
-
-        for level_eval in self.levels.values():
-            level_numeric = {}
-            for metric in level_eval.metrics.values():
-                metric_key = metric.label if metric_labels else metric.name
-                level_numeric[metric_key] = metric.score
-                metric_names.add(metric_key)
-            numeric_data_list.append(level_numeric)
-
-        numeric_df = pd.DataFrame(numeric_data_list, index=display_df.index)
-
-        # Apply tier styling
-        return _apply_tier_styling(
-            display_df=display_df,
-            numeric_df=numeric_df,
-            metric_names=list(metric_names),
-            include_count_metrics=include_count_metrics,
-            low_color=low_color,
-            medium_color=medium_color,
-            high_color=high_color,
-            rank=rank,
-            directions={
-                m.label if metric_labels else m.name: m.direction
-                for level in self.levels.values()
-                for m in level.metrics.values()
-            },
+        return _tables.style_table(
+            self._rows(),
+            n_decimals,
+            metric_labels,
+            low_color,
+            medium_color,
+            high_color,
+            rank,
         )
 
 
@@ -727,14 +621,26 @@ _HYPOTHESIS_COLUMNS = (
 )
 
 
-def _hypothesis_columns(result: Optional[HypothesisTestResult]) -> dict[str, Any]:
+def _hypothesis_column_names(tests: set[str]) -> tuple[str, ...]:
+    """Hypothesis columns for the tests that ran: none, or only those they fill."""
+    if not tests:
+        return ()
+    drop = set() if "equivalence" in tests else set(_EQUIVALENCE_COLUMNS)
+    if tests == {"equivalence"}:
+        drop |= {"null_boundary", "one_sided_bound"}
+    return tuple(name for name in _HYPOTHESIS_COLUMNS if name not in drop)
+
+
+def _hypothesis_columns(
+    result: Optional[HypothesisTestResult], names: tuple[str, ...]
+) -> dict[str, Any]:
     nan = float("nan")
     if result is None:
         text = {"test", "test_direction", "decision", "decision_status"}
-        return {name: None if name in text else nan for name in _HYPOTHESIS_COLUMNS}
+        return {name: None if name in text else nan for name in names}
     boundaries = result.equivalence_boundaries or (nan, nan)
     bounds = result.equivalence_bounds or (nan, nan)
-    return dict(
+    values = dict(
         zip(
             _HYPOTHESIS_COLUMNS,
             [
@@ -751,6 +657,7 @@ def _hypothesis_columns(result: Optional[HypothesisTestResult]) -> dict[str, Any
             ],
         )
     )
+    return {name: values[name] for name in names}
 
 
 @dataclass
@@ -806,57 +713,51 @@ class ScoreEvaluation:
             fixed column schema. Nested metric parameters and attrs["metadata"]
             are deep-copied; editing the frame does not update result objects.
             File formats may drop attrs."""
-        from copy import deepcopy
-
-        rows = []
-        for feature in self.features.values():
-            for level in feature.levels.values():
-                for metric in level.metrics.values():
-                    rows.append(
-                        {
-                            "score": self.name,
-                            "feature": feature.name,
-                            "level": level.name,
-                            "metric": metric.name,
-                            "estimate": metric.score,
-                            "lower": metric.interval[0]
-                            if metric.interval
-                            else float("nan"),
-                            "upper": metric.interval[1]
-                            if metric.interval
-                            else float("nan"),
-                            "status": metric.status,
-                            "interval_status": metric.interval_status,
-                            "interval_method": metric.interval_method,
-                            "denominator": metric.denominator,
-                            "requested_resamples": metric.requested_resamples,
-                            "valid_resamples": metric.valid_resamples,
-                            "nonfinite_resamples": metric.nonfinite_resamples,
-                            "direction": metric.direction,
-                            "parameters": deepcopy(metric.parameters),
-                            **_hypothesis_columns(metric.hypothesis),
-                            "excluded_n": feature.excluded_n,
-                            "total_n": feature.total_n,
-                            **level.support,
-                        }
-                    )
-        frame = pd.DataFrame(rows)
-        tests = {
-            metric.hypothesis.test
+        entries = [
+            (feature, level, metric)
             for feature in self.features.values()
             for level in feature.levels.values()
             for metric in level.metrics.values()
-            if metric.hypothesis is not None
-        }
-        if tests:
-            drop = [] if "equivalence" in tests else list(_EQUIVALENCE_COLUMNS)
-            if tests == {"equivalence"}:
-                drop += ["null_boundary", "one_sided_bound"]
-            frame = frame.drop(columns=drop, errors="ignore")
-        else:
-            frame = frame.drop(columns=list(_HYPOTHESIS_COLUMNS), errors="ignore")
+        ]
+        test_columns = _hypothesis_column_names(
+            {m.hypothesis.test for *_, m in entries if m.hypothesis is not None}
+        )
+        frame = pd.DataFrame(
+            [
+                {
+                    "score": self.name,
+                    "feature": feature.name,
+                    "level": level.name,
+                    "metric": metric.name,
+                    "estimate": metric.score,
+                    "lower": metric.interval[0] if metric.interval else float("nan"),
+                    "upper": metric.interval[1] if metric.interval else float("nan"),
+                    "status": metric.status,
+                    "interval_status": metric.interval_status,
+                    "interval_method": metric.interval_method,
+                    "denominator": metric.denominator,
+                    "requested_resamples": metric.requested_resamples,
+                    "valid_resamples": metric.valid_resamples,
+                    "nonfinite_resamples": metric.nonfinite_resamples,
+                    "direction": metric.direction,
+                    "parameters": deepcopy(metric.parameters),
+                    **_hypothesis_columns(metric.hypothesis, test_columns),
+                    "excluded_n": feature.excluded_n,
+                    "total_n": feature.total_n,
+                    **level.support,
+                }
+                for feature, level, metric in entries
+            ]
+        )
         frame.attrs["metadata"] = deepcopy(self.metadata)
         return frame
+
+    def _rows(self) -> list[tuple[tuple[str, str], LevelEvaluation]]:
+        return [
+            ((feature.label, level.name), level)
+            for feature in self.features.values()
+            for level in feature.levels.values()
+        ]
 
     def to_dataframe(
         self, n_decimals: int = 3, add_index: bool = False, metric_labels: bool = False
@@ -872,22 +773,15 @@ class ScoreEvaluation:
             New DataFrame of formatted strings, hierarchical (feature label,
             level) index and metric columns, in stored order; no result mutation.
         """
-        data: list[pd.DataFrame] = []
-        for feature_data in self.features.values():
-            data.append(
-                feature_data.to_dataframe(
-                    n_decimals=n_decimals, add_index=True, metric_labels=metric_labels
-                )
-            )
-
-        frame = pd.concat(data, axis=0) if data else pd.DataFrame()
-        return pd.concat({self.label: frame}) if add_index else frame
+        rows = self._rows()
+        if add_index:
+            rows = [((self.label, *key), level) for key, level in rows]
+        return _tables.format_table(rows, n_decimals, metric_labels)
 
     def style_dataframe(
         self,
         n_decimals: int = 3,
         metric_labels: bool = False,
-        include_count_metrics: bool = False,
         low_color: str = "#f8d7da",
         medium_color: str = "#fff3cd",
         high_color: str = "#d4edda",
@@ -901,8 +795,6 @@ class ScoreEvaluation:
         Args:
             n_decimals: Decimal places for display; default 3. Estimates are unchanged.
             metric_labels: Use display labels if True; default False uses stable IDs.
-            include_count_metrics: False (default) excludes counts from ranks. True
-                permits them, but a known higher/lower direction is still required.
             low_color: Low-tier background; default #f8d7da.
             medium_color: Middle-tier background; default #fff3cd.
             high_color: Background color for high performance tier; default #d4edda.
@@ -916,42 +808,14 @@ class ScoreEvaluation:
         Raises:
             ImportError: The optional styling dependency is unavailable.
         """
-        # Build the display DataFrame (same as to_dataframe)
-        display_df = self.to_dataframe(
-            n_decimals=n_decimals, metric_labels=metric_labels
-        )
-
-        # Build parallel numeric DataFrame for styling decisions
-        numeric_data_list = []
-        metric_names = set()
-
-        for feature_eval in self.features.values():
-            for level_eval in feature_eval.levels.values():
-                level_numeric = {}
-                for metric in level_eval.metrics.values():
-                    metric_key = metric.label if metric_labels else metric.name
-                    level_numeric[metric_key] = metric.score
-                    metric_names.add(metric_key)
-                numeric_data_list.append(level_numeric)
-
-        numeric_df = pd.DataFrame(numeric_data_list, index=display_df.index)
-
-        # Apply tier styling
-        return _apply_tier_styling(
-            display_df=display_df,
-            numeric_df=numeric_df,
-            metric_names=list(metric_names),
-            include_count_metrics=include_count_metrics,
-            low_color=low_color,
-            medium_color=medium_color,
-            high_color=high_color,
-            rank=rank,
-            directions={
-                m.label if metric_labels else m.name: m.direction
-                for feature in self.features.values()
-                for level in feature.levels.values()
-                for m in level.metrics.values()
-            },
+        return _tables.style_table(
+            self._rows(),
+            n_decimals,
+            metric_labels,
+            low_color,
+            medium_color,
+            high_color,
+            rank,
         )
 
     def plot_metric_intervals(
@@ -1055,9 +919,9 @@ class ErrorEvaluation:
 
     Notes:
         Arguments are mutable fields and supplied containers are retained by
-        reference. Use to_numeric_dataframe() for custom error metrics; legacy
-        wide output expects odds_ratio. NaN and infinity require explicit
-        encoding for strict JSON; DataFrame attrs need separate CSV storage.
+        reference. Wide tables show the metric named in metadata["error_metric"]
+        (default odds_ratio). NaN and infinity require explicit encoding for
+        strict JSON; DataFrame attrs need separate CSV storage.
     """
 
     name: str
@@ -1098,8 +962,6 @@ class ErrorEvaluation:
             Nested metric parameters and attrs["metadata"] are deep-copied; editing
             the frame does not update result objects. File formats may drop attrs.
             Adds confusion_group and uses the original score ID across groups."""
-        from copy import deepcopy
-
         frames = []
         for group, evaluation in self.groups.items():
             frame = evaluation.to_numeric_dataframe()
@@ -1110,207 +972,93 @@ class ErrorEvaluation:
         result.attrs["metadata"] = deepcopy(self.metadata)
         return result
 
-    def to_dataframe(
-        self, n_decimals: int = 3, metric_labels: bool = False
-    ) -> pd.DataFrame:
-        """Convert error evaluation to a wide cross-group analysis DataFrame.
+    def to_wide_dataframe(self, metric_labels: bool = False) -> pd.DataFrame:
+        """Numeric wide table: one row per level, one column section per group.
 
-        Returns a numeric DataFrame suitable for fairness and error auditing without
-        additional reshaping:
+        - Row index: MultiIndex(feature, level), named, using feature labels.
+        - Column index: MultiIndex(section, column), unnamed.
 
-        - Row index: MultiIndex(feature_label, level_name)
-        - Column index: MultiIndex(section, metric)
-
-        Sections and sub-columns:
+        Sections and columns:
           - ("Overall", "N")          : total rows at this level (TP+TN+FP+FN)
           - ("Overall", "% overall")   : Overall N / global_total_n
           - ("Overall", "N_pos")       : positives (TP+FN) at this level
           - ("Overall", "N_neg")       : negatives (TN+FP) at this level
           - ("Overall", "Pos %")       : N_pos / (N_pos + N_neg) per row
-          - For each group in TP/TN/FP/FN:
-            - (GROUP, "N")                     : rows in this group at this level
-            - (GROUP, "% overall")             : group N / global_total_n
-            - (GROUP, "% group")              : group N / retained rows in that group
-                                                after the feature missingness policy
-            - (GROUP, or_col_name)            : odds ratio (NaN for overall/Overall
-                                               row — OR is undefined when all rows
-                                               belong to the level)
-            - (GROUP, or_ci_lower_name)       : CI lower bound for OR (see metadata for level/method)
-            - (GROUP, or_ci_upper_name)       : CI upper bound for OR
-                                               (NaN when n_bootstraps was None)
+          - For each group, in ``groups`` order (TP, TN, FP, FN when evaluated):
+            - (GROUP, "N")         : rows in this group at this level
+            - (GROUP, "% overall") : group N / global_total_n
+            - (GROUP, "% group")   : group N / retained rows in that group
+                                     after the feature missingness policy
+            - (GROUP, metric)      : the error metric's estimate; the odds ratio
+                                     is NaN in the overall/Overall row, where no
+                                     comparator population exists
+            - (GROUP, CI lower), (GROUP, CI upper) : interval bounds, NaN when
+                                     absent (for example n_bootstraps=None)
+
+        Percent columns are fractions in [0, 1]. For long-form estimates with
+        interval diagnostics, use to_numeric_dataframe().
 
         Args:
-            n_decimals: Ignored; kept for API compatibility. Output is always numeric.
-            metric_labels: If True, use "Odds Ratio" and CI labels containing
-                the configured confidence level; else use the machine-readable
-                "odds_ratio" / "odds_ratio_ci_lower" / "odds_ratio_ci_upper".
-
+            metric_labels: If True, use the metric label ("Odds Ratio") and CI
+                labels with the configured confidence level ("OR 95% CI Lower";
+                a custom metric uses its label in place of "OR"). Default False
+                uses "<metric>", "<metric>_ci_lower" and "<metric>_ci_upper",
+                such as "odds_ratio_ci_lower".
 
         Returns:
-            Numeric DataFrame with MultiIndex rows and columns, or an empty DataFrame
-            when no groups have been evaluated.
+            New numeric DataFrame, or an empty DataFrame when no groups have
+            been evaluated.
         """
-        if not self.groups:
-            return pd.DataFrame()
+        return _tables.error_table(self, metric_labels)
 
-        or_col_name = "Odds Ratio" if metric_labels else "odds_ratio"
-        confidence = 100 * self.metadata.get("inference", {}).get(
-            "confidence_level", 0.95
-        )
-        or_ci_lower_name = (
-            f"OR {confidence:g}% CI Lower" if metric_labels else "odds_ratio_ci_lower"
-        )
-        or_ci_upper_name = (
-            f"OR {confidence:g}% CI Upper" if metric_labels else "odds_ratio_ci_upper"
-        )
-        group_order = [g for g in ("tp", "tn", "fp", "fn") if g in self.groups]
+    def to_dataframe(
+        self, n_decimals: int = 3, metric_labels: bool = False
+    ) -> pd.DataFrame:
+        """Formatted wide table for reading; style_dataframe() shows the same text.
 
-        # Use the first group's feature ordering to determine all (feature, level) rows.
-        # All groups are evaluated over the same features and levels.
-        first_group = next(iter(self.groups.values()))
-        feature_order: list[
-            tuple[str, str, str]
-        ] = []  # (feature_name, feature_label, level_name)
-        for fname, feval in first_group.features.items():
-            for lname in feval.levels:
-                feature_order.append((fname, feval.label, lname))
+        Has the rows and columns of to_wide_dataframe(), as strings, except
+        that each metric cell folds in its interval and the CI columns are
+        dropped:
 
-        rows: list[dict] = []
-        index_tuples: list[tuple[str, str]] = []
+        - "1.952 (1.344, 2.753)" when an interval exists
+        - "1.952" when it is absent (for example n_bootstraps=None)
+        - "\u2014" when the estimate is NaN
 
-        for feature_name, feature_label, level_name in feature_order:
-            # The overall/Overall row has an undefined OR (all rows belong to the
-            # level; no comparator population exists).  Emit NaN to signal that
-            # this cell is not analytically meaningful.
-            is_overall_level = feature_name == "overall" and level_name == "Overall"
+        Counts get thousands separators, other numbers n_decimals places, and
+        NaN an em dash. Use to_wide_dataframe() for the numbers.
 
-            # Pull raw support counts from the sidecar populated by evaluate_errors().
-            def _n(group_col: str) -> int:
-                return int(
-                    self.support_data.get(group_col, {})
-                    .get(feature_name, {})
-                    .get(level_name, {})
-                    .get("n", 0)
-                )
+        Args:
+            n_decimals: Decimal places for display; default 3. Estimates are unchanged.
+            metric_labels: Use display labels if True; default False uses stable IDs.
+                Column names are as in to_wide_dataframe().
 
-            def _pct(group_col: str, key: str) -> float:
-                return float(
-                    self.support_data.get(group_col, {})
-                    .get(feature_name, {})
-                    .get(level_name, {})
-                    .get(key, 0.0)
-                )
-
-            tp_n = _n("tp")
-            tn_n = _n("tn")
-            fp_n = _n("fp")
-            fn_n = _n("fn")
-
-            n_pos = tp_n + fn_n  # true class-positive count
-            n_neg = tn_n + fp_n  # true class-negative count
-            overall_n = tp_n + tn_n + fp_n + fn_n
-            denom = self.global_total_n if self.global_total_n > 0 else None
-            # cb_denom is the per-row class total; equals overall_n but expresses
-            # intent: Pos % is a class fraction within this level's rows.
-            cb_denom = n_pos + n_neg
-
-            row: dict[tuple[str, str], Any] = {
-                ("Overall", "N"): overall_n,
-                ("Overall", "% overall"): overall_n / denom if denom else float("nan"),
-                # Class-balance sub-columns sit in the Overall section so they stay
-                # co-located with total sample size.  Neg % is omitted because it is
-                # fully determined by Pos % (Neg % = 1 - Pos %).
-                ("Overall", "N_pos"): n_pos,
-                ("Overall", "N_neg"): n_neg,
-                ("Overall", "Pos %"): n_pos / cb_denom
-                if cb_denom > 0
-                else float("nan"),
-            }
-
-            for group_col in group_order:
-                group_label = group_col.upper()
-                g_n = _n(group_col)
-                g_pct_overall = _pct(group_col, "pct_overall")
-                g_pct_group = _pct(group_col, "pct_group")
-
-                row[(group_label, "N")] = g_n
-                row[(group_label, "% overall")] = g_pct_overall
-                row[(group_label, "% group")] = g_pct_group
-
-                if is_overall_level:
-                    row[(group_label, or_col_name)] = float("nan")
-                    row[(group_label, or_ci_lower_name)] = float("nan")
-                    row[(group_label, or_ci_upper_name)] = float("nan")
-                else:
-                    lm = (
-                        self.groups[group_col]
-                        .features[feature_name]
-                        .levels[level_name]
-                        .metrics.get("odds_ratio")
-                    )
-                    row[(group_label, or_col_name)] = (
-                        lm.score if lm is not None else float("nan")
-                    )
-                    if lm is not None and lm.interval is not None:
-                        row[(group_label, or_ci_lower_name)] = lm.interval[0]
-                        row[(group_label, or_ci_upper_name)] = lm.interval[1]
-                    else:
-                        row[(group_label, or_ci_lower_name)] = float("nan")
-                        row[(group_label, or_ci_upper_name)] = float("nan")
-
-            rows.append(row)
-            index_tuples.append((feature_label, level_name))
-
-        index = pd.MultiIndex.from_tuples(index_tuples, names=["feature", "level"])
-        df = pd.DataFrame(rows, index=index)
-        df.columns = pd.MultiIndex.from_tuples(list(df.columns))  # type: ignore
-        return df
+        Returns:
+            New DataFrame of formatted strings, or an empty DataFrame when no
+            groups have been evaluated.
+        """
+        return _tables.format_error_table(self, n_decimals, metric_labels)
 
     def style_dataframe(
         self,
         n_decimals: int = 3,
         metric_labels: bool = False,
-        include_count_metrics: bool = False,
-        low_color: str = "#f8d7da",
-        medium_color: str = "#fff3cd",
-        high_color: str = "#d4edda",
     ) -> Styler:
-        """Convert error evaluation to a styled pandas DataFrame for Jupyter display.
+        """The to_dataframe() table as a neutral pandas Styler for Jupyter display.
 
-        Uses neutral formatting for enrichment odds ratios in the
-        wide cross-group table.  Several key behaviours differ from the raw numeric
-        output of to_dataframe():
-
-        - OR cells display the point estimate with inline CI when available:
-            '1.952 (1.344, 2.753)'  — when CI exists
-            '1.952'                 — when CI is absent (n_bootstraps=None)
-            '\u2014'                     — when OR is NaN (Overall/Overall row)
-        - CI bound columns are omitted from the styled output; they are folded
-          into the OR cell text, making the table narrower and self-contained.
-        - Enrichment has no universal better/worse direction; cells are neutral.
+        Enrichment has no universal better/worse direction, so no cells are
+        colored.
 
         Args:
-            n_decimals: Decimal places used when formatting float cells.
-            metric_labels: Passed through to to_dataframe().
-            include_count_metrics: Unused; kept for API consistency with other
-                style_dataframe() methods.
-            low_color: Ignored compatibility argument; default #f8d7da.
-            medium_color: Ignored compatibility argument; default #fff3cd.
-            high_color: Ignored compatibility argument; default #d4edda.
+            n_decimals: Decimal places for display; default 3. Estimates are unchanged.
+            metric_labels: Use display labels if True; default False uses stable IDs.
 
         Returns:
-            A neutrally formatted pandas Styler. Enrichment has no universal
-            performance direction.
+            New pandas Styler. Requires the styling extra (Jinja2).
+
+        Raises:
+            ImportError: The optional styling dependency is unavailable.
         """
-        return _style_error_table(
-            self,
-            n_decimals,
-            metric_labels,
-            include_count_metrics,
-            low_color,
-            medium_color,
-            high_color,
-        )
+        return self.to_dataframe(n_decimals, metric_labels).style
 
 
 @dataclass

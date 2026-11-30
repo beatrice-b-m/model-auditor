@@ -110,8 +110,8 @@ def test_categorical_conditional_default_handles_missing_level_and_null(
     if method == "evaluate_metrics":
         assert overall(result, "sensitivity").score == 0.5
     else:
-        assert result.to_dataframe().loc[("Overall", "Overall"), ("TP", "N")] == 1
-        assert result.to_dataframe().loc[("Overall", "Overall"), ("FP", "N")] == 0
+        assert result.to_wide_dataframe().loc[("Overall", "Overall"), ("TP", "N")] == 1
+        assert result.to_wide_dataframe().loc[("Overall", "Overall"), ("FP", "N")] == 0
 
 
 def test_count_only_evaluation_does_not_resample(auditor, monkeypatch):

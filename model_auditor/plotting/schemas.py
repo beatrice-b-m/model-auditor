@@ -14,7 +14,9 @@ class PlotterData:
     """Container for hierarchical plot data.
 
     Stores the parallel arrays needed to construct sunburst or treemap
-    plots in libraries like Plotly.
+    plots in libraries like Plotly. The lists are mutable, parallel, and stored
+    by reference if supplied. No JSON conversion is performed; encode
+    nonstandard labels and NaN colors explicitly for strict JSON serialization.
 
     Attributes:
         labels: Original group values (any pandas group-key type) or string labels.
@@ -24,26 +26,23 @@ class PlotterData:
         parents: Parent node IDs (empty string for root); new empty list by default.
         values: Integer row counts for sizing nodes; new empty list by default.
         colors: Scalar aggregation results or None; new empty list by default.
-            Lists are mutable, parallel, and stored by reference if supplied.
-            No JSON conversion is performed; encode nonstandard labels and
-            NaN colors explicitly for strict JSON serialization.
+        color_label: Title for the color scale, such as a Plotly colorbar title.
+            HierarchyPlotter sets it from set_score(label=...), defaulting to the
+            score column; None when no score is set.
     """
 
     labels: list[Any] = field(default_factory=list)
-    """Original group values (any pandas group-key type) or string labels.
-    New empty list by default; values are not coerced to strings."""
+    """Group values or string labels, not coerced to strings."""
     ids: list[str] = field(default_factory=list)
-    """Node IDs; new empty list by default. Uniqueness is the caller
-    or compiler's responsibility; add() performs no validation."""
+    """Node IDs; add() does not check uniqueness."""
     parents: list[str] = field(default_factory=list)
     """Parent node IDs (empty string for root); new empty list by default."""
     values: list[int] = field(default_factory=list)
     """Integer row counts for sizing nodes; new empty list by default."""
     colors: list[Optional[float]] = field(default_factory=list)
-    """Scalar aggregation results or None; new empty list by default.
-    Lists are mutable, parallel, and stored by reference if supplied.
-    No JSON conversion is performed; encode nonstandard labels and
-    NaN colors explicitly for strict JSON serialization."""
+    """Scalar aggregation results or None."""
+    color_label: Optional[str] = None
+    """Title for the color scale; None when no score is set."""
 
     def add(
         self,
@@ -86,10 +85,7 @@ class HItem:
     name: str
     """Column name in the DataFrame."""
     query: Optional[str] = None
-    """Optional pandas eval expression; default None always applies.
-    An item applies only when the expression is true for every row
-    in the current branch. It does not filter rows. Use only trusted
-    expressions; pandas eval can execute arbitrary code."""
+    """Trusted pandas eval expression gating the item; None always applies."""
 
 
 @dataclass
@@ -105,8 +101,7 @@ class HLevel:
     """
 
     items: list[HItem] = field(default_factory=list)
-    """Ordered HItem objects; new empty list by default. Applicable
-    items are joined with " & "; no applicable items ends the branch."""
+    """Ordered HItem objects; applicable items are joined with " & "."""
 
 
 @dataclass
@@ -130,5 +125,4 @@ class Hierarchy:
     """
 
     levels: list[HLevel] = field(default_factory=list)
-    """Ordered HLevel objects from root to leaf; new empty list
-    by default. Supplied lists are retained by reference."""
+    """Ordered HLevel objects from root to leaf."""
