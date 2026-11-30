@@ -80,12 +80,15 @@ def validate_n_bootstraps(n_bootstraps: Optional[int]) -> None:
         raise ValueError("n_bootstraps must be a positive integer or None.")
 
 
-def support_counts(data: pd.DataFrame) -> dict[str, int]:
+def support_counts(data: pd.DataFrame, cluster: Optional[str]) -> dict[str, int]:
+    """Row, class and decision counts, plus ``n_clusters`` with a cluster column."""
     result = {
         "n": len(data),
         "n_pos": int((data["_truth"] == 1).sum()),
         "n_neg": int((data["_truth"] == 0).sum()),
     }
+    if cluster is not None:
+        result["n_clusters"] = int(data[cluster].nunique())
     if "_binary_pred" in data and data["_binary_pred"].notna().all():
         result.update(
             n_pred_pos=int((data["_binary_pred"] == 1).sum()),
@@ -431,9 +434,7 @@ def evaluate_level(
     n_bootstraps: Optional[int],
     config: InferenceConfig,
 ) -> LevelEvaluation:
-    level = LevelEvaluation(name=name, support=support_counts(data))
-    if config.cluster is not None:
-        level.support["n_clusters"] = data[config.cluster].nunique()
+    level = LevelEvaluation(name=name, support=support_counts(data, config.cluster))
     bootstrap_metrics = []
     for metric in metrics:
         score = metric.value(data) if len(data) else float("nan")
@@ -530,7 +531,8 @@ def _error_point_estimates(
     full_counts = _level_counts(full, feature.name)
     rows = dict(tuple(full.groupby(full[feature.name].astype(str), sort=False)))
     level_support = {
-        name: support_counts(rows.get(name, full.iloc[:0])) for name in levels
+        name: support_counts(rows.get(name, full.iloc[:0]), config.cluster)
+        for name in levels
     }
     analytic = (
         n_bootstraps is not None

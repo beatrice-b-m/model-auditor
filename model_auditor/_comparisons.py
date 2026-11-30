@@ -378,13 +378,14 @@ def evaluate_contrasts(
     one-sided bound and p-value reuse the interval's finite resampled
     contrasts, so they agree with the interval at matched levels.
 
-    Statistics must not mutate the prepared frame, because it is shared.
+    Statistics must not mutate the prepared frame, because it is shared. Empty
+    ``data`` gives undefined estimates without calling ``prepare``.
     """
-    prepared = prepare(data)
+    prepared = prepare(data) if len(data) else None
     results: dict[Hashable, LevelMetric] = {}
     pending = []
     for key, spec in specs.items():
-        estimate = spec.statistic(prepared)
+        estimate = spec.statistic(prepared) if len(data) else float("nan")
         result = LevelMetric(spec.name, spec.label, estimate)
         results[key] = result
         if not np.isfinite(estimate):
@@ -450,7 +451,8 @@ def evaluate_paired_feature(
     Implements the level loop of ``Auditor.compare_scores``. ``paired`` holds
     the scored rows plus ``__reference_score`` and ``__reference_binary``;
     ``prepare`` turns a frame into the (score, reference) pair the metrics
-    read. Declared categories with no rows get undefined placeholders.
+    read. Declared categories with no rows get undefined levels, built the
+    same way as any other level.
     """
     data, categories = prepare_feature_levels(paired, feature.name, config.missing)
     result = FeatureEvaluation(
@@ -469,8 +471,12 @@ def evaluate_paired_feature(
         )
         for metric in metrics
     }
-    for name, group in data.groupby(feature.name, observed=True):
-        level = LevelEvaluation(str(name), support=support_counts(group))
+    groups = {
+        str(name): group for name, group in data.groupby(feature.name, observed=True)
+    }
+    for name in categories if categories is not None else groups:
+        group = groups.get(name, data.iloc[:0])
+        level = LevelEvaluation(name, support=support_counts(group, config.cluster))
         identical = group["_pred"].equals(group["__reference_score"]) and group[
             "_binary_pred"
         ].equals(group["__reference_binary"])
@@ -481,33 +487,8 @@ def evaluate_paired_feature(
         )
         for metric in metrics:
             record_contrast_scale(level.metrics[metric.name], metric, contrast)
-        result.levels[str(name)] = level
-    if categories is not None:
-        for name in categories:
-            if name not in result.levels:
-                result.levels[name] = _unobserved_paired_level(
-                    name, data.iloc[:0], metrics, plan
-                )
-        result.levels = {name: result.levels[name] for name in categories}
+        result.levels[name] = level
     return result
-
-
-def _unobserved_paired_level(
-    name: str,
-    empty: pd.DataFrame,
-    metrics: Sequence[MetricInfo],
-    plan: Optional[HypothesisPlan],
-) -> LevelEvaluation:
-    level = LevelEvaluation(name, support=support_counts(empty))
-    for metric in metrics:
-        level.update(metric.name, metric.label, float("nan"))
-        result = level.metrics[metric.name]
-        result.status = "undefined"
-        if plan is not None and metric.name in plan.nulls:
-            hypothesis = run_hypothesis(result, plan, None)
-            hypothesis.decision_status = "undefined_estimate"
-            result.hypothesis = hypothesis
-    return level
 
 
 def _group_contrast(
@@ -581,7 +562,10 @@ def evaluate_group_contrasts(
     )
     for name in levels:
         level = LevelEvaluation(
-            name, support=support_counts(data.loc[data[name_of].astype(str) == name])
+            name,
+            support=support_counts(
+                data.loc[data[name_of].astype(str) == name], config.cluster
+            ),
         )
         for metric in metrics:
             level.metrics[metric.name] = contrasts[name, metric.name]
