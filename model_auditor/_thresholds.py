@@ -4,6 +4,7 @@ from typing import Any, Optional, Union
 
 import numpy as np
 import pandas as pd
+from sklearn.metrics import roc_curve
 
 from model_auditor.schemas import AuditorScore, ConditionalThreshold, ThresholdSpec
 
@@ -124,3 +125,56 @@ def binarize(score_data: pd.Series, threshold: Union[float, pd.Series]) -> pd.Se
             "to a finite threshold."
         )
     return (score_data >= threshold_series).astype(int)
+
+
+def _roc(
+    truth: np.ndarray, scores: np.ndarray, drop_intermediate: bool
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """ROC arrays for a threshold search; both outcome classes are required."""
+    if len(np.unique(truth)) != 2:
+        raise ValueError("Threshold optimization requires both outcome classes.")
+    return roc_curve(truth, scores, drop_intermediate=drop_intermediate)
+
+
+def youden_threshold(truth: np.ndarray, scores: np.ndarray, name: str) -> float:
+    """Implement Auditor.optimize_score_threshold's search, without its warning.
+
+    Ties select the first (largest) finite threshold on the ROC curve.
+    """
+    fpr, tpr, thresholds = _roc(truth, scores, drop_intermediate=True)
+    youden = tpr - fpr
+    finite = np.flatnonzero(np.isfinite(thresholds) & np.isfinite(youden))
+    if not finite.size:
+        raise ValueError(f"No finite Youden threshold is available for score '{name}'.")
+    return float(thresholds[finite[np.argmax(youden[finite])]])
+
+
+def target_threshold(
+    truth: np.ndarray, scores: np.ndarray, target: float, metric: str, name: str
+) -> float:
+    """Implement Auditor.optimize_score_threshold_for_target's search.
+
+    Sensitivity picks the largest feasible threshold and specificity the
+    smallest. sklearn's infinite endpoint, which predicts every row negative,
+    becomes the next float above the maximum score when that is finite.
+    """
+    fpr, tpr, thresholds = _roc(truth, scores, drop_intermediate=False)
+    with np.errstate(over="ignore"):
+        above_max = np.nextafter(float(scores.max()), np.inf)
+    if np.isfinite(above_max):
+        thresholds[0] = above_max
+    values = tpr if metric == "sensitivity" else 1.0 - fpr
+    finite = np.isfinite(thresholds)
+    feasible = np.flatnonzero((values >= target) & finite)
+    if not feasible.size:
+        achievable = values[finite]
+        if not achievable.size:
+            raise ValueError(f"No finite threshold is available for score '{name}'.")
+        raise ValueError(
+            f"No finite threshold for score '{name}' can satisfy "
+            f"{metric} >= {target:.3f}. Achievable {metric} range across "
+            f"finite thresholds is [{float(np.nanmin(achievable)):.3f}, "
+            f"{float(np.nanmax(achievable)):.3f}]."
+        )
+    index = feasible[0] if metric == "sensitivity" else feasible[-1]
+    return float(thresholds[int(index)])

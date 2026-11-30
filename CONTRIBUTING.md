@@ -45,7 +45,7 @@ outside the checkout, and verify `model_auditor.__file__` points to that install
 | Module | Responsibility |
 | --- | --- |
 | `core.py` | Public `Auditor` API, configuration, shared input preparation, orchestration |
-| `_thresholds.py` | Scalar/conditional threshold validation and binary predictions |
+| `_thresholds.py` | Scalar/conditional threshold validation, binary predictions and the Youden and target threshold searches |
 | `_evaluation.py`, `_comparisons.py` | Subgroup aggregation, support, interval policies, shared-resample contrasts |
 | `metrics.py`, `error_metrics.py` | Metric protocols and numerical definitions |
 | `metric_inputs.py` | Metric input protocol, vectorized confusion indicators and the built-in input table |

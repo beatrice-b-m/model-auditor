@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING, Any, Literal, Optional
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
-from sklearn.metrics import roc_curve
 from tqdm.auto import tqdm
 
 from model_auditor._comparisons import (
@@ -47,6 +46,8 @@ from model_auditor._thresholds import (
     binarize,
     build_threshold_series,
     resolve_threshold,
+    target_threshold,
+    youden_threshold,
 )
 from model_auditor.error_metrics import AuditorErrorMetric, OddsRatio
 from model_auditor.metric_inputs import (
@@ -1254,9 +1255,8 @@ class Auditor:
             score_name: Name of the target score.
 
         Raises:
-            ValueError: If no scores have been defined with .add_score() first.
-            ValueError: If no data has been added with .add_data() first.
-            ValueError: If no outcome variable has been defined with .add_outcome() first.
+            ValueError: No data or outcome, an unregistered score_name, invalid
+                scores or truth, a single outcome class, or no finite threshold.
 
         Returns:
             Finite threshold maximizing the Youden criterion among observed scores.
@@ -1267,22 +1267,10 @@ class Auditor:
             the registered threshold; pass it to add_score() or an evaluation call.
             Evaluate the selected policy on an independent cohort.
             Ties select the first (largest) finite threshold on the ROC curve."""
-        score, fpr, tpr, thresholds = self._prepare_score_roc_curve(
-            score_name=score_name
-        )
-
-        finite_indices = np.flatnonzero(
-            np.isfinite(thresholds) & np.isfinite(tpr - fpr)
-        )
-        if not finite_indices.size:
-            raise ValueError(
-                f"No finite Youden threshold is available for score '{score.name}'."
-            )
-        idx = finite_indices[np.argmax((tpr - fpr)[finite_indices])]
-        optimal_threshold: float = float(thresholds[idx])
-
+        truth, scores = self._threshold_search_data(score_name)
+        optimal_threshold = youden_threshold(truth, scores, score_name)
         warnings.warn(
-            f"Optimal threshold for '{score.name}' found at: {optimal_threshold}. "
+            f"Optimal threshold for '{score_name}' found at: {optimal_threshold}. "
             "Selected on these data; evaluate on an independent cohort. Youden maximizes balanced accuracy, not general decision utility.",
             stacklevel=2,
         )
@@ -1303,13 +1291,10 @@ class Auditor:
                 'specificity'.
 
         Raises:
-            ValueError: If no scores have been defined with .add_score() first.
-            ValueError: If no data has been added with .add_data() first.
-            ValueError: If no outcome variable has been defined with .add_outcome() first.
-            ValueError: If score_name is not a registered score.
-            ValueError: If target is outside [0.0, 1.0].
-            ValueError: If metric is not 'sensitivity' or 'specificity'.
-            ValueError: If no finite threshold satisfies the requested target.
+            ValueError: metric is not 'sensitivity' or 'specificity'; target is
+                outside [0.0, 1.0]; no data or outcome; an unregistered score_name;
+                invalid scores or truth; a single outcome class; or no finite
+                threshold satisfies the target.
 
         Returns:
             Threshold that satisfies the target constraint with the requested
@@ -1334,57 +1319,14 @@ class Auditor:
                 f"target must be between 0.0 and 1.0 inclusive. Received: {target}"
             )
 
-        if len(self.scores) == 0:
-            raise ValueError("Please define at least one score first")
-
-        if score_name not in self.scores:
-            available = ", ".join(self.scores.keys()) or "(none)"
-            raise ValueError(
-                f"Score '{score_name}' not found. Available scores: {available}"
-            )
-
-        score, fpr, tpr, thresholds = self._prepare_score_roc_curve(
-            score_name=score_name,
-            drop_intermediate=False,
-        )
-
-        # sklearn's infinity endpoint represents predicting every case negative.
-        with np.errstate(over="ignore"):
-            above_max = np.nextafter(float(self.data[score.name].max()), np.inf)
-        if np.isfinite(above_max):
-            thresholds[0] = above_max
-        metric_values = tpr if metric == "sensitivity" else 1.0 - fpr
-        finite_threshold_mask = np.isfinite(thresholds)
-        feasible_indices = np.flatnonzero(
-            (metric_values >= target) & finite_threshold_mask
-        )
-
-        if feasible_indices.size == 0:
-            finite_metric_values = metric_values[finite_threshold_mask]
-            if finite_metric_values.size == 0:
-                raise ValueError(
-                    f"No finite threshold is available for score '{score.name}'."
-                )
-
-            min_achievable = float(np.nanmin(finite_metric_values))
-            max_achievable = float(np.nanmax(finite_metric_values))
-            raise ValueError(
-                f"No finite threshold for score '{score.name}' can satisfy "
-                f"{metric} >= {target:.3f}. Achievable {metric} range across "
-                f"finite thresholds is [{min_achievable:.3f}, {max_achievable:.3f}]."
-            )
-
-        selected_idx = (
-            int(feasible_indices[0])
-            if metric == "sensitivity"
-            else int(feasible_indices[-1])
-        )
-        optimal_threshold = float(thresholds[selected_idx])
+        truth, scores = self._threshold_search_data(score_name)
+        optimal_threshold = target_threshold(truth, scores, target, metric, score_name)
 
         warnings.warn(
-            f"Optimal threshold for '{score.name}' satisfying "
+            f"Optimal threshold for '{score_name}' satisfying "
             f"{metric} >= {target:.3f} found at: {optimal_threshold}. "
-            "This is an empirical tuning constraint, not a population guarantee; evaluate on an independent cohort."
+            "This is an empirical tuning constraint, not a population guarantee; evaluate on an independent cohort.",
+            stacklevel=2,
         )
         return optimal_threshold
 
@@ -1556,54 +1498,17 @@ class Auditor:
             )
         return scores
 
-    def _prepare_score_roc_curve(
-        self,
-        score_name: str,
-        drop_intermediate: bool = True,
-    ) -> tuple[
-        AuditorScore, NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]
-    ]:
-        """Validate optimization prerequisites and compute ROC arrays for a score.
-
-        Args:
-            score_name: Name of the score to optimize.
-            drop_intermediate: Whether to drop suboptimal thresholds while building
-                the ROC curve.
-
-        Returns:
-            Tuple of (score object, fpr array, tpr array, threshold array).
-
-        Raises:
-            ValueError: If no scores have been defined with .add_score() first.
-            ValueError: If no data has been added with .add_data() first.
-            ValueError: If no outcome variable has been defined with .add_outcome() first.
-            KeyError: If score_name is not found in self.scores.
-        """
-        if len(self.scores) == 0:
-            raise ValueError("Please define at least one score first")
-        if self.data is None:
-            raise ValueError("Please add data with .add_data() first")
-        if "_truth" not in self.data.columns.tolist():
-            raise ValueError(
-                "Please define an outcome variable data with .add_outcome() first"
-            )
-
-        # Keep KeyError behaviour for unknown score names in the Youden optimizer.
-        score: AuditorScore = self.scores[score_name]
+    def _threshold_search_data(
+        self, score_name: str
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Validate a threshold search and return its (truth, scores) arrays."""
         data = self._prepare(
             score_name, None, None, decisions="optional", apply_inputs=False
         ).data
-        if data["_truth"].nunique() != 2:
-            raise ValueError("Threshold optimization requires both outcome classes.")
-        score_list = data["_pred"].to_numpy(dtype=float)
-        truth_list = data["_truth"].to_numpy(dtype=float)
-
-        fpr, tpr, thresholds = roc_curve(
-            truth_list,
-            score_list,
-            drop_intermediate=drop_intermediate,
+        return (
+            data["_truth"].to_numpy(dtype=float),
+            data["_pred"].to_numpy(dtype=float),
         )
-        return score, fpr, tpr, thresholds
 
     def _prepare(
         self,
