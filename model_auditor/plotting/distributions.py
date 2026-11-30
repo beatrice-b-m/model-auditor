@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Optional
 import numpy as np
 from numpy.typing import NDArray as _NDArray
 
-from model_auditor._evaluation import prepare_feature_levels
+from model_auditor._evaluation import label_or_name, prepare_feature_levels
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
@@ -70,7 +70,7 @@ def plot_score_distributions(
             )
 
     score: AuditorScore = auditor.scores[score_name]
-    score_label = score.label if score.label is not None else score.name
+    score_label = label_or_name(score.label, score.name)
 
     # Resolve feature selection.
     if feature_names is None:
@@ -88,7 +88,7 @@ def plot_score_distributions(
 
     for fname in selected_features:
         feature = auditor.features[fname]
-        feature_label = feature.label if feature.label is not None else feature.name
+        feature_label = label_or_name(feature.label, feature.name)
         feature_col = feature.name
 
         # The shared preparation drops missing feature values, stringifies

@@ -132,7 +132,7 @@ class AuditorFeature:
     name: str
     """Column name in the DataFrame."""
     label: Optional[str] = None
-    """Display label for the feature (defaults to name if None)."""
+    """Display label for the feature; None or "" shows the name."""
 
 
 @dataclass
@@ -188,7 +188,7 @@ class AuditorScore:
     name: str
     """Column name in the DataFrame containing prediction scores."""
     label: Optional[str] = None
-    """Display label for the score (defaults to name if None)."""
+    """Display label for the score; None or "" shows the name."""
     threshold: Optional[ThresholdSpec] = None
     """Optional scalar or conditional threshold; default None."""
 
