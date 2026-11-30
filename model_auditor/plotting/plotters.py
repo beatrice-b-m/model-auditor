@@ -200,26 +200,23 @@ class HierarchyPlotter:
             elif all(datasource.eval(item.query).tolist()):  # type: ignore
                 level_features.append(item)
 
-        # if this level has only 1 valid item, consider it the feature
+        # if this level has only 1 valid item, group by its column
         if len(level_features) == 1:
-            feature = level_features[0]
+            keys: pd.Series = datasource[level_features[0].name]
 
-        # otherwise, if this level has >1 valid item, concatenate them into a temp derived feature
+        # otherwise, group by the items' values joined into one composite key.
+        # The key is a Series, not a column, so caller columns are never shadowed.
         elif len(level_features) > 1:
-            datasource.loc[:, "_temp_feature"] = datasource[
-                [i.name for i in level_features]
-            ].apply(lambda row: " & ".join(row.values.astype(str)), axis=1)
-
-            feature = HItem(name="_temp_feature")
+            keys = datasource[[i.name for i in level_features]].apply(
+                lambda row: " & ".join(row.values.astype(str)), axis=1
+            )
 
         # if this level has 0 valid items, return
         else:
             return data
 
         count_dict: dict[str, int] = (
-            datasource.groupby(feature.name, as_index=True, observed=False)
-            .size()
-            .to_dict()
+            datasource.groupby(keys, as_index=True, observed=False).size().to_dict()
         )
 
         if self.score is not None:
@@ -230,7 +227,7 @@ class HierarchyPlotter:
             if isinstance(self.aggregator, str):
                 # built-in aggregators
                 agg_dict: dict[str, float] = (
-                    datasource.groupby(feature.name, as_index=True, observed=False)[
+                    datasource.groupby(keys, as_index=True, observed=False)[
                         self.score.name
                     ]
                     .agg(self.aggregator)
@@ -241,7 +238,7 @@ class HierarchyPlotter:
                 # custom aggregators (pass entire df here instead of just the score series)
                 agg_dict = {
                     key: self.aggregator(group)
-                    for key, group in datasource.groupby(feature.name, observed=False)
+                    for key, group in datasource.groupby(keys, observed=False)
                 }
 
         # extract the count dict keys to get the levels for the current feature
@@ -276,9 +273,7 @@ class HierarchyPlotter:
             if idx < (len(self.features.levels) - 1):
                 data = self._recursive_record(
                     data=data,
-                    datasource=datasource.loc[
-                        datasource[feature.name] == feature_level, :
-                    ].copy(),
+                    datasource=datasource.loc[keys == feature_level, :].copy(),
                     parent_id=id_dict[feature_level],
                     idx=idx + 1,
                 )
