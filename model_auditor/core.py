@@ -184,6 +184,19 @@ class _Prepared:
         return replace(self, data=self.plan.apply(self.data))
 
 
+def _intersection_values(data: pd.DataFrame, components: tuple[str, ...]) -> pd.Series:
+    """JSON-array labels of the components, missing where any component is."""
+    for component in components:
+        prepare_feature_levels(data, component)
+    valid = data[list(components)].notna().all(axis=1)
+    values = (
+        data[list(components)]
+        .astype(str)
+        .apply(lambda row: json.dumps(row.tolist()), axis=1)
+    )
+    return values.where(valid)
+
+
 class Auditor:
     """Evaluate fixed binary predictions overall and within registered subgroups.
 
@@ -248,6 +261,7 @@ class Auditor:
         self.outcome: Optional[AuditorOutcome] = None
         self.metrics: list[AuditorMetric] = []
         self._registered_inputs: dict[str, AuditorMetricInput] = {}
+        self._intersections: dict[str, tuple[str, ...]] = {}
         for feature in features or []:
             self.add_feature(feature.name, feature.label)
         for score in scores or []:
@@ -264,11 +278,32 @@ class Auditor:
             data: Full DataFrame to evaluate. Object-valued cells are not recursively
                 copied. The caller's columns are not modified by the Auditor.
 
+        Raises:
+            ValueError: A registered intersection cannot be rebuilt because data
+                lacks one of its components or has ambiguous component labels.
+                Nothing is replaced in that case.
+
         Notes:
-            Existing feature, score and metric registrations remain. Call add_outcome()
-            again after replacing data; an existing raw ``_truth`` column is retained
-            but does not count as outcome registration."""
-        self.data = data.copy()
+            Existing feature, score and metric registrations remain, and columns
+            from add_intersection() are rebuilt from their components, replacing
+            any column of that name in the owned copy. Call
+            add_outcome() again after replacing data; an existing raw ``_truth``
+            column is retained but does not count as outcome registration."""
+        new = data.copy()
+        self._intersections = {
+            name: components
+            for name, components in self._intersections.items()
+            if name in self.features
+        }
+        for name, components in self._intersections.items():
+            missing = [column for column in components if column not in new]
+            if missing:
+                raise ValueError(
+                    f"Cannot rebuild intersection {name!r}: the new data lacks "
+                    f"component column(s) {missing!r}."
+                )
+            new[name] = _intersection_values(new, components)
+        self.data = new
         self.outcome = None
 
     def add_feature(
@@ -295,6 +330,7 @@ class Auditor:
             raise ValueError(
                 f"Feature name {name!r} is reserved for evaluation columns."
             )
+        self._intersections.pop(name, None)
         feature = AuditorFeature(
             name=name,
             label=label,
@@ -591,6 +627,8 @@ class Auditor:
             Values are JSON arrays of stringified components, in the supplied order.
             Any missing component makes the intersection missing; evaluation then
             applies InferenceConfig.missing. Only the owned data gains a column.
+            add_data() rebuilds the column from the same components; registering
+            another feature under this name with add_feature() ends that.
             Define intersections before inspecting results to avoid selection bias."""
         if self.data is None or not features or len(set(features)) != len(features):
             raise ValueError(
@@ -598,16 +636,10 @@ class Auditor:
             )
         if name in self.data:
             raise ValueError("Intersection name must not overwrite an existing column.")
-        for feature in features:
-            prepare_feature_levels(self.data, feature)
+        values = _intersection_values(self.data, tuple(features))
         self.add_feature(name, label)
-        valid = self.data[features].notna().all(axis=1)
-        values = (
-            self.data[features]
-            .astype(str)
-            .apply(lambda row: json.dumps(row.tolist()), axis=1)
-        )
-        self.data[name] = values.where(valid)
+        self.data[name] = values
+        self._intersections[name] = tuple(features)
 
     def evaluate_metrics(
         self,
