@@ -47,70 +47,6 @@ def _is_count_metric(metric_name: str) -> bool:
     return metric_name_upper in count_metrics
 
 
-def _is_lower_better_metric(metric_name: str) -> bool:
-    """Check if a metric is lower-is-better (e.g., FPR, FNR).
-
-    Args:
-        metric_name: Name of the metric to check.
-
-    Returns:
-        True if the metric is lower-is-better, False otherwise.
-    """
-    metric_name_upper = metric_name.upper()
-    lower_better_metrics = ["FPR", "FNR", "FALSE_POSITIVE_RATE", "FALSE_NEGATIVE_RATE"]
-    return metric_name_upper in lower_better_metrics
-
-
-def _get_metric_tier(
-    value: float, values: pd.Series, lower_better: bool = False
-) -> str:
-    """Get the performance tier for a metric value relative to other values.
-
-    Uses percentile-based tiering with thresholds at 0.33 and 0.66 for robustness
-    across small samples and ties. Handles NaN values gracefully.
-
-    Args:
-        value: The value to classify.
-        values: Series of all values for the metric (including the value).
-        lower_better: If True, lower values are considered better performance.
-
-    Returns:
-        One of 'high', 'medium', 'low', or 'none' (for NaN).
-    """
-    if pd.isna(value):
-        return "none"
-
-    # Guard against empty series
-    if values.count() == 0:
-        return "none"
-
-    # Calculate percentile rank (0-1) using strict less-than comparison
-    # This handles ties by using consistent ranking across all values
-    percentile = (values < value).sum() / values.count()
-
-    # Define tier thresholds for 3-way split
-    # Low: < 1/3, Medium: 1/3 to 2/3, High: >= 2/3
-    if not lower_better:
-        # Higher values are better: high tier has highest percentile
-        if percentile >= 2 / 3:
-            return "high"
-        elif percentile >= 1 / 3:
-            return "medium"
-        else:
-            return "low"
-    else:
-        # Lower values are better: invert the logic.
-        # Use strict < boundaries so they mirror the higher_better >= boundaries.
-        # higher_better: [0,1/3)→low, [1/3,2/3)→medium, [2/3,1]→high
-        # lower_better:  [0,1/3)→high, [1/3,2/3)→medium, [2/3,1]→low
-        if percentile < 1 / 3:
-            return "high"
-        elif percentile < 2 / 3:
-            return "medium"
-        else:
-            return "low"
-
-
 def _tier_styles(
     values: pd.Series,
     lower_better: bool,
@@ -199,11 +135,6 @@ def _apply_tier_styling(
 
     # Create and return the Styler
     return display_df.style.apply(lambda x: style_df, axis=None)
-
-
-# ---------------------------------------------------------------------------
-# Private helpers for interval plotting (used by ScoreEvaluation)
-# ---------------------------------------------------------------------------
 
 
 def style_dataframe(
