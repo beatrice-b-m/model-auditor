@@ -515,6 +515,7 @@ class Auditor:
                     "name": metric.name,
                     "label": metric.label,
                     "parameters": metric_parameters(metric),
+                    "alias_of": getattr(metric, "alias_of", None),
                 }
                 for metric in self.metrics
             ],
