@@ -6,8 +6,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from model_auditor import Auditor, InferenceConfig
+from model_auditor import InferenceConfig
 from model_auditor.metrics import FPR, Prevalence, Sensitivity, nTP
+from tests.helpers import auditor, overall
 
 CONFIG = InferenceConfig(random_state=11)
 
@@ -32,16 +33,8 @@ def paired_data(n=800, miss_rate=0.0, fp_rate=0.0, seed=0):
 
 
 def make_auditor(df, metrics=None):
-    a = Auditor(data=df, metrics=metrics or [Sensitivity(), FPR()])
-    a.add_outcome("y")
-    a.add_score("new", threshold=0.5)
-    a.add_score("ref", threshold=0.5)
-    a.add_feature("g")
-    return a
-
-
-def overall(result, metric):
-    return result.features["overall"].levels["Overall"].metrics[metric]
+    metrics = metrics or [Sensitivity(), FPR()]
+    return auditor(df, scores=["new", "ref"], features=["g"], metrics=metrics)
 
 
 def compare(a, **kwargs):

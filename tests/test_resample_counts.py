@@ -4,8 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from model_auditor import Auditor, InferenceConfig
+from model_auditor import InferenceConfig
 from model_auditor.metrics import AUROC, FPR, Sensitivity
+from tests.helpers import auditor as build_auditor
 
 N_BOOTSTRAPS = 40
 
@@ -22,12 +23,8 @@ def make_auditor():
             "cluster": rng.integers(0, 30, n),
         }
     )
-    auditor = Auditor(data=df, metrics=[Sensitivity(), FPR(), AUROC()])
-    auditor.add_outcome("y")
-    auditor.add_score("new", threshold=0.5)
-    auditor.add_score("ref", threshold=0.5)
-    auditor.add_feature("g")
-    return auditor
+    metrics = [Sensitivity(), FPR(), AUROC()]
+    return build_auditor(df, scores=["new", "ref"], features=["g"], metrics=metrics)
 
 
 @pytest.fixture
