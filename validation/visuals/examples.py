@@ -242,6 +242,7 @@ HIERARCHY_PLOTLY = Example(
             parents=hierarchy.parents,
             values=hierarchy.values,
             color=hierarchy.colors,
+            labels={"color": hierarchy.color_label},
             color_continuous_scale="Blues",
         )
     """,

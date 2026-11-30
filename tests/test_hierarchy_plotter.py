@@ -112,3 +112,15 @@ def test_hierarchy_types_are_exported_with_the_plotter():
 
     for name in ("Hierarchy", "HLevel", "HItem", "PlotterData"):
         assert getattr(plotting, name) is getattr(schemas, name)
+
+
+def test_score_label_reaches_the_compiled_output():
+    plotter = HierarchyPlotter()
+    plotter.set_data(pd.DataFrame({"group": ["A", "B"], "score": [0.1, 0.3]}))
+    plotter.set_features(["group"])
+    with pytest.warns(UserWarning, match="No score"):
+        assert plotter.compile("All").color_label is None
+    plotter.set_score("score")
+    assert plotter.compile("All").color_label == "score"
+    plotter.set_score("score", label="Risk score")
+    assert plotter.compile("All").color_label == "Risk score"
