@@ -6,6 +6,7 @@ import pytest
 
 from model_auditor import Auditor, InferenceConfig
 from model_auditor.metrics import AUROC, Sensitivity
+from tests.helpers import auditor, overall
 
 
 class ScaledSensitivity(Sensitivity):
@@ -35,15 +36,8 @@ def make_data(n=300, seed=0):
 
 
 def make_auditor(df):
-    a = Auditor(
-        data=df,
-        metrics=[Sensitivity(), ScaledSensitivity(), AUROC(), ScaledAUROC()],
-    )
-    a.add_outcome("y")
-    a.add_score("s", threshold=0.5)
-    a.add_score("r", threshold=0.5)
-    a.add_feature("g")
-    return a
+    metrics = [Sensitivity(), ScaledSensitivity(), AUROC(), ScaledAUROC()]
+    return auditor(df, scores=["s", "r"], features=["g"], metrics=metrics)
 
 
 def pairs(result):
@@ -82,8 +76,7 @@ def test_scaled_estimates_and_bounds_are_exact_multiples(inference):
     for metrics in pairs(result):
         assert_scaled(metrics["sensitivity"], metrics["sensitivity_per_1000"])
         assert_scaled(metrics["auroc"], metrics["auroc_per_1000"])
-    level = result.features["overall"].levels["Overall"]
-    assert level.metrics["sensitivity"].interval is not None
+    assert overall(result, "sensitivity").interval is not None
 
 
 def test_scale_is_recorded_only_when_not_one():
@@ -141,14 +134,6 @@ def test_invalid_scale_is_rejected(scale):
 def test_counts_keep_their_type_without_scale():
     from model_auditor.metrics import nTP
 
-    a = Auditor(data=make_data(), metrics=[nTP()])
-    a.add_outcome("y")
-    a.add_score("s", threshold=0.5)
-    score = (
-        a.evaluate_metrics("s", n_bootstraps=None)
-        .features["overall"]
-        .levels["Overall"]
-        .metrics[nTP.name]
-        .score
-    )
+    a = auditor(make_data(), metrics=[nTP()])
+    score = overall(a.evaluate_metrics("s", n_bootstraps=None), nTP.name).score
     assert isinstance(score, (int, np.integer))

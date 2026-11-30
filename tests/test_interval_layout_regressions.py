@@ -7,11 +7,6 @@ codes instead of readable text.
 
 from __future__ import annotations
 
-import matplotlib
-
-matplotlib.use("Agg")  # non-interactive backend; must precede any plt import
-
-import matplotlib.pyplot as plt
 import pytest
 
 from model_auditor.plotting.intervals import _describe_omission
@@ -21,12 +16,6 @@ from model_auditor.schemas import (
     LevelMetric,
     ScoreEvaluation,
 )
-
-
-@pytest.fixture(autouse=True)
-def _close_figures():
-    yield
-    plt.close("all")
 
 
 def _level(

@@ -7,6 +7,8 @@ from sklearn.metrics import roc_curve
 
 from model_auditor import Auditor
 from model_auditor.metrics import Sensitivity, Specificity
+from tests.helpers import auditor as build_auditor
+from tests.helpers import overall
 
 BASE_DF = pd.DataFrame(
     {
@@ -24,16 +26,16 @@ INFEASIBLE_SPECIFICITY_DF = pd.DataFrame(
 
 
 def _make_auditor(df: pd.DataFrame) -> Auditor:
-    auditor = Auditor()
-    auditor.add_data(df)
-    auditor.add_score(name="risk_score")
-    auditor.add_outcome(name="label")
-    auditor.set_metrics([Sensitivity(), Specificity()])
-    return auditor
+    return build_auditor(
+        df,
+        outcome="label",
+        scores={"risk_score": None},
+        metrics=[Sensitivity(), Specificity()],
+    )
 
 
 def _overall_metric(result, metric_name: str) -> float:
-    return result.features["overall"].levels["Overall"].metrics[metric_name].score
+    return overall(result, metric_name).score
 
 
 class TestOptimizeScoreThresholdForTarget:

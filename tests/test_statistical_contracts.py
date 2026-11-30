@@ -6,7 +6,7 @@ import pytest
 from scipy.stats import binom
 from sklearn.metrics import brier_score_loss, log_loss
 
-from model_auditor import Auditor, InferenceConfig
+from model_auditor import InferenceConfig
 from model_auditor._evaluation import wilson_interval
 from model_auditor.metrics import (
     AUROC,
@@ -23,19 +23,16 @@ from model_auditor.metrics import (
     Sensitivity,
     Specificity,
 )
+from tests.helpers import auditor, overall
 
 
 def make_auditor(df, metrics=None, threshold=0.5):
-    a = Auditor(data=df, metrics=metrics or [Sensitivity(), Specificity()])
-    a.add_outcome("y")
-    a.add_score("s", threshold=threshold)
-    if "g" in df:
-        a.add_feature("g")
-    return a
-
-
-def overall(result, metric):
-    return result.features["overall"].levels["Overall"].metrics[metric]
+    return auditor(
+        df,
+        features=["g"] if "g" in df else [],
+        metrics=metrics or [Sensitivity(), Specificity()],
+        threshold=threshold,
+    )
 
 
 def test_no_positive_cases_are_undefined_with_denominators():

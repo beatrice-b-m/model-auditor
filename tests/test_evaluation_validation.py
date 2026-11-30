@@ -14,6 +14,7 @@ from model_auditor.schemas import (
     FeatureEvaluation,
     ScoreEvaluation,
 )
+from tests.helpers import overall
 
 
 @pytest.fixture
@@ -96,14 +97,7 @@ def test_set_metrics_owns_its_list(auditor):
     metrics = [nData()]
     auditor.set_metrics(metrics)
     metrics.clear()
-    assert (
-        auditor.evaluate_metrics("score", n_bootstraps=None)
-        .features["overall"]
-        .levels["Overall"]
-        .metrics["n"]
-        .score
-        == 4
-    )
+    assert overall(auditor.evaluate_metrics("score", n_bootstraps=None), "n").score == 4
 
 
 @pytest.mark.parametrize("method", ["evaluate_metrics", "evaluate_errors"])
@@ -114,10 +108,7 @@ def test_categorical_conditional_default_handles_missing_level_and_null(
     threshold = ConditionalThreshold("group", {"A": 0.9}, default=0.5)
     result = getattr(auditor, method)("score", threshold=threshold, n_bootstraps=None)
     if method == "evaluate_metrics":
-        assert (
-            result.features["overall"].levels["Overall"].metrics["sensitivity"].score
-            == 0.5
-        )
+        assert overall(result, "sensitivity").score == 0.5
     else:
         assert result.to_dataframe().loc[("Overall", "Overall"), ("TP", "N")] == 1
         assert result.to_dataframe().loc[("Overall", "Overall"), ("FP", "N")] == 0
@@ -131,7 +122,7 @@ def test_count_only_evaluation_does_not_resample(auditor, monkeypatch):
 
     monkeypatch.setattr(pd.DataFrame, "sample", unexpected_sample)
     result = auditor.evaluate_metrics("score")
-    assert result.features["overall"].levels["Overall"].metrics["n"].score == 4
+    assert overall(result, "n").score == 4
 
 
 def test_custom_metric_can_read_binary_predictions_and_group_column(auditor):

@@ -3,11 +3,12 @@
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.stats import binomtest, norm
+from scipy.stats import binomtest
 
 from model_auditor import Auditor, InferenceConfig
 from model_auditor.metric_inputs import AuditorMetricInput
 from model_auditor.utils import is_metric_input_valid
+from tests.helpers import auditor, hand_wilson, overall
 
 
 class DetectedEvent:
@@ -93,28 +94,19 @@ def make_data(n=400, seed=0):
 
 
 def make_auditor(df, metrics=None):
-    a = Auditor(data=df)
-    a.add_outcome("y")
-    a.add_score("s", threshold=0.5)
-    a.add_score("r", threshold=0.4)
-    a.add_feature("g")
-    a.register_metric_input(DetectedEvent)
-    a.set_metrics(metrics or [DetectedEventRate()])
-    return a
+    return auditor(
+        df,
+        scores={"s": 0.5, "r": 0.4},
+        features=["g"],
+        metric_inputs=[DetectedEvent],
+        metrics=metrics or [DetectedEventRate()],
+    )
 
 
 def hand_rate(df, score, threshold, mask=None):
     rows = df if mask is None else df[mask]
     detected = (rows[score] >= threshold) & (rows["event"] == 1)
     return int(detected.sum()), len(rows)
-
-
-def hand_wilson(k, n, level=0.95):
-    z = norm.ppf((1 + level) / 2)
-    p = k / n
-    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
-    radius = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-    return max(0.0, centre - radius), min(1.0, centre + radius)
 
 
 def test_detected_event_rate_gets_wilson_and_exact_intervals():
@@ -151,7 +143,7 @@ def test_registered_input_under_percentile_resampling(inference):
     result = make_auditor(df).evaluate_metrics(
         "s", n_bootstraps=100, inference=inference
     )
-    metric = result.features["overall"].levels["Overall"].metrics["detected_event_rate"]
+    metric = overall(result, "detected_event_rate")
     k, n = hand_rate(df, "s", 0.5)
     assert metric.score == pytest.approx(k / n)
     assert metric.interval_method == f"{inference.resampling}_percentile"
@@ -213,12 +205,7 @@ def test_chained_inputs_resolve_in_dependency_order():
     a.register_metric_input(TruePositiveEventFlag)
     a.register_metric_input(TruePositiveEvent())
     a.set_metrics([TruePositiveEventRate()])
-    metric = (
-        a.evaluate_metrics("s", n_bootstraps=10)
-        .features["overall"]
-        .levels["Overall"]
-        .metrics["tp_event_rate"]
-    )
+    metric = overall(a.evaluate_metrics("s", n_bootstraps=10), "tp_event_rate")
     expected = ((df["s"] >= 0.5) & (df["y"] == 1) & (df["event"] == 1)).mean()
     assert metric.score == pytest.approx(expected)
     assert metric.interval_method == "wilson"
