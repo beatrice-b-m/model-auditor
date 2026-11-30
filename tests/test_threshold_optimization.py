@@ -170,3 +170,30 @@ def test_youden_threshold_is_usable_for_an_inverted_classifier():
         )
         == 1.0
     )
+
+
+def test_unknown_score_raises_value_error_for_both_optimizers():
+    auditor = _make_auditor(BASE_DF)
+    with pytest.raises(ValueError, match="Score 'missing' not found"):
+        auditor.optimize_score_threshold("missing")
+    with pytest.raises(ValueError, match="Score 'missing' not found"):
+        auditor.optimize_score_threshold_for_target("missing", 0.5)
+
+
+def test_single_outcome_class_is_rejected():
+    auditor = _make_auditor(BASE_DF.assign(label=1))
+    with pytest.raises(ValueError, match="requires both outcome classes"):
+        auditor.optimize_score_threshold("risk_score")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda a: a.optimize_score_threshold("risk_score"),
+        lambda a: a.optimize_score_threshold_for_target("risk_score", 0.5),
+    ],
+)
+def test_selection_warnings_point_at_the_caller(call):
+    with pytest.warns(UserWarning, match="Optimal threshold") as record:
+        call(_make_auditor(BASE_DF))
+    assert record[0].filename == __file__
