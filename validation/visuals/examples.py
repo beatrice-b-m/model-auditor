@@ -35,11 +35,13 @@ class Example:
     code: str
     outputs: tuple[str, ...]
     expected_text: tuple[str, ...]
+    files: tuple[str, ...]
+    """Artifact file names the example must produce; ``catalog.json`` lists them."""
     documentation: bool = False
 
-
-def _script(source: str) -> str:
-    return dedent(source).strip() + "\n"
+    def __post_init__(self) -> None:
+        # Scripts are written indented inside triple-quoted strings.
+        object.__setattr__(self, "code", dedent(self.code).strip() + "\n")
 
 
 def run_example(example: Example) -> dict[str, Any]:
@@ -54,31 +56,7 @@ def run_example(example: Example) -> dict[str, Any]:
     return {name: namespace[name] for name in example.outputs}
 
 
-def _example(
-    slug: str,
-    title: str,
-    kind: str,
-    description: str,
-    caption: str,
-    code: str,
-    outputs: tuple[str, ...],
-    expected_text: tuple[str, ...],
-    documentation: bool = False,
-) -> Example:
-    return Example(
-        slug=slug,
-        title=title,
-        kind=kind,
-        description=description,
-        caption=caption,
-        code=_script(code),
-        outputs=outputs,
-        expected_text=expected_text,
-        documentation=documentation,
-    )
-
-
-INTERVALS_DEFAULT = _example(
+INTERVALS_DEFAULT = Example(
     slug="intervals-default",
     title="Default interval plot",
     kind=KIND_FIGURE,
@@ -105,10 +83,11 @@ INTERVALS_DEFAULT = _example(
         "Age group",
         "Site",
     ),
+    files=("plots-sex.png", "plots-age-group.png", "plots-site.png"),
     documentation=True,
 )
 
-DISTRIBUTIONS_DEFAULT = _example(
+DISTRIBUTIONS_DEFAULT = Example(
     slug="distributions-default",
     title="Default score distributions",
     kind=KIND_FIGURE,
@@ -128,10 +107,11 @@ DISTRIBUTIONS_DEFAULT = _example(
     """,
     outputs=("plots",),
     expected_text=("Sex", "Age group", "Site", "Risk score", "Female", "Male"),
+    files=("plots-sex.png", "plots-age-group.png", "plots-site.png"),
     documentation=True,
 )
 
-DISTRIBUTIONS_CLASS_SPLIT = _example(
+DISTRIBUTIONS_CLASS_SPLIT = Example(
     slug="distributions-class-split",
     title="Class-split score distributions",
     kind=KIND_FIGURE,
@@ -155,10 +135,11 @@ DISTRIBUTIONS_CLASS_SPLIT = _example(
     """,
     outputs=("plots",),
     expected_text=("Negative", "Positive", "Female", "Male"),
+    files=("plots-sex.png", "plots-age-group.png"),
     documentation=True,
 )
 
-PERFORMANCE_TABLES_NEUTRAL = _example(
+PERFORMANCE_TABLES_NEUTRAL = Example(
     slug="performance-tables-neutral",
     title="Neutral performance table",
     kind=KIND_TABLE,
@@ -178,10 +159,11 @@ PERFORMANCE_TABLES_NEUTRAL = _example(
     """,
     outputs=("styled",),
     expected_text=("Sensitivity", "Specificity", "F1 Score", "AUROC", "Female"),
+    files=("styled.html",),
     documentation=True,
 )
 
-PERFORMANCE_TABLES_RANKED = _example(
+PERFORMANCE_TABLES_RANKED = Example(
     slug="performance-tables-ranked",
     title="Ranked performance table",
     kind=KIND_TABLE,
@@ -201,10 +183,11 @@ PERFORMANCE_TABLES_RANKED = _example(
     """,
     outputs=("styled",),
     expected_text=("Sensitivity", "Specificity", "F1 Score", "AUROC"),
+    files=("styled.html",),
     documentation=True,
 )
 
-ERROR_TABLES = _example(
+ERROR_TABLES = Example(
     slug="error-tables",
     title="Error enrichment table",
     kind=KIND_TABLE,
@@ -224,10 +207,11 @@ ERROR_TABLES = _example(
     """,
     outputs=("styled",),
     expected_text=("Odds Ratio", "% overall", "TP", "TN", "FP", "FN"),
+    files=("styled.html",),
     documentation=True,
 )
 
-HIERARCHY_PLOTLY = _example(
+HIERARCHY_PLOTLY = Example(
     slug="hierarchy-plotly",
     title="Hierarchy treemap",
     kind=KIND_PLOTLY,
@@ -263,6 +247,7 @@ HIERARCHY_PLOTLY = _example(
     """,
     outputs=("figure",),
     expected_text=("All patients", "Female", "Male"),
+    files=("figure.html",),
     documentation=True,
 )
 
@@ -270,7 +255,7 @@ HIERARCHY_PLOTLY = _example(
 # Developer collection: difficult rendering cases
 # ---------------------------------------------------------------------------
 
-ROTATED_LONG_LABELS = _example(
+ROTATED_LONG_LABELS = Example(
     slug="rotated-long-labels",
     title="Rotated plot with long labels",
     kind=KIND_FIGURE,
@@ -291,9 +276,10 @@ ROTATED_LONG_LABELS = _example(
     """,
     outputs=("plots",),
     expected_text=("Sensitivity", "Northeast Metropolitan Service Area"),
+    files=("plots-service-region.png",),
 )
 
-ROTATED_DENSE_LEVELS = _example(
+ROTATED_DENSE_LEVELS = Example(
     slug="rotated-dense-levels",
     title="Rotated plot with many levels",
     kind=KIND_FIGURE,
@@ -314,9 +300,10 @@ ROTATED_DENSE_LEVELS = _example(
     """,
     outputs=("plots",),
     expected_text=("Specificity", "Clinic 01", "Clinic 10"),
+    files=("plots-clinic.png",),
 )
 
-UNDEFINED_LEVELS = _example(
+UNDEFINED_LEVELS = Example(
     slug="undefined-levels",
     title="Undefined and unobserved levels",
     kind=KIND_FIGURE,
@@ -336,9 +323,10 @@ UNDEFINED_LEVELS = _example(
     """,
     outputs=("plots",),
     expected_text=("AUROC", "Not drawn", "Declined", "estimate undefined"),
+    files=("plots-referral.png",),
 )
 
-MANY_LEVEL_DISTRIBUTIONS = _example(
+MANY_LEVEL_DISTRIBUTIONS = Example(
     slug="many-level-distributions",
     title="Distribution stack with many levels",
     kind=KIND_FIGURE,
@@ -358,9 +346,10 @@ MANY_LEVEL_DISTRIBUTIONS = _example(
     """,
     outputs=("plots",),
     expected_text=("Clinic 01", "Clinic 10", "Risk score"),
+    files=("plots-clinic.png",),
 )
 
-WIDE_DIFFICULT_ERROR_TABLE = _example(
+WIDE_DIFFICULT_ERROR_TABLE = Example(
     slug="wide-difficult-error-table",
     title="Wide error table with long labels",
     kind=KIND_TABLE,
@@ -377,6 +366,7 @@ WIDE_DIFFICULT_ERROR_TABLE = _example(
     """,
     outputs=("styled",),
     expected_text=("Odds Ratio", "Northeast Metropolitan Service Area", "Clinic 10"),
+    files=("styled.html",),
 )
 
 DOCUMENTATION_EXAMPLES: tuple[Example, ...] = (
