@@ -28,6 +28,18 @@ def test_complete_bundle_includes_verifiable_executable_inputs(bundle):
     assert (bundle / PERFORMANCE_TABLES_NEUTRAL.slug / "example.py").is_file()
 
 
+def test_bundle_sources_are_limited_to_the_gallery(bundle):
+    manifest = json.loads((bundle / "manifest.json").read_text())
+    files = [entry["file"] for entry in manifest["source_files"]]
+    assert "sources/validation/__init__.py" in files
+    assert all(
+        f == "sources/validation/__init__.py"
+        or f.startswith("sources/validation/visuals/")
+        for f in files
+    )
+    assert not (bundle / "sources/validation/coverage.py").exists()
+
+
 @pytest.mark.parametrize("outputs", [[{}], [], [None]])
 def test_incomplete_output_records_are_rejected(bundle, outputs):
     _change_manifest(bundle, lambda m: m["examples"][0].update(outputs=outputs))

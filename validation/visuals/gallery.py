@@ -158,11 +158,13 @@ def build_gallery(
     if not examples:
         raise ValueError("Select at least one visual example.")
     output_dir.mkdir(parents=True, exist_ok=True)
-    # Retain executable inputs, including the shared data generator. The wheel
-    # deliberately excludes these development modules.
+    # Retain the executable inputs of the gallery itself, including the shared
+    # data generator. The wheel deliberately excludes these development modules.
+    # Other validation scripts (snapshot, coverage, typing) are not bundled.
     source_files = []
     source_root = Path(__file__).resolve().parents[1]
-    for source in sorted(source_root.rglob("*")):
+    bundled = [source_root / "__init__.py", *source_root.joinpath("visuals").rglob("*")]
+    for source in sorted(bundled):
         if source.suffix not in {".py", ".json", ".txt"}:
             continue
         relative = Path("sources/validation") / source.relative_to(source_root)
