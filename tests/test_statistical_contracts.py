@@ -7,7 +7,6 @@ from scipy.stats import binom
 from sklearn.metrics import brier_score_loss, log_loss
 
 from model_auditor import InferenceConfig
-from model_auditor._evaluation import wilson_interval
 from model_auditor.metrics import (
     AUROC,
     FNR,
@@ -23,7 +22,7 @@ from model_auditor.metrics import (
     Sensitivity,
     Specificity,
 )
-from tests.helpers import auditor, overall
+from tests.helpers import auditor, hand_wilson, overall
 
 
 def make_auditor(df, metrics=None, threshold=0.5):
@@ -59,7 +58,15 @@ def test_boundary_sensitivity_has_nonzero_uncertainty():
 
 def test_exact_enumerated_wilson_coverage_for_review_scenario():
     # Enumerate the binomial experiment; do not compare our own bootstrap loop.
-    bounds = [wilson_interval(k, 10, 0.95) for k in range(11)]
+    bounds = []
+    for k in range(11):
+        df = pd.DataFrame({"y": [1] * 10, "s": [0.9] * k + [0.1] * (10 - k)})
+        metric = overall(
+            make_auditor(df, [Sensitivity()]).evaluate_metrics("s"), "sensitivity"
+        )
+        assert metric.interval_method == "wilson"
+        assert metric.interval == pytest.approx(hand_wilson(k, 10))
+        bounds.append(metric.interval)
     coverage = sum(
         binom.pmf(k, 10, 0.95) for k, (lo, hi) in enumerate(bounds) if lo <= 0.95 <= hi
     )

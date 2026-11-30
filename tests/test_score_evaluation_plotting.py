@@ -1,8 +1,14 @@
 """Tests for ScoreEvaluation.plot_metric_intervals.
 
+All checks go through the public method and the figures it returns.
+
 Coverage:
-- Private helper functions (_is_plottable_level, _resolve_metric_key,
-  _get_metric_display_label).
+- Which levels are drawn (finite score, finite ordered bounds) and the
+  "Not drawn" caption for the rest.
+- Metric selection by name or label, and the axis label fallback.
+- Annotation text: counts read or derived from level metrics, percentages
+  and NA placeholders.
+- Figure size per number of drawn levels.
 - Success paths: name match, label match, feature_names=None, subset,
   level exclusion (NaN score / None interval), output dict order.
 - Failure paths: empty features, unknown feature, unknown metric,
@@ -15,17 +21,6 @@ import matplotlib.figure
 import pytest
 from matplotlib.text import Annotation
 
-from model_auditor.plotting.intervals import (
-    _INTERVAL_PLOT_HEIGHT_PER_LEVEL,
-    _INTERVAL_PLOT_MIN_HEIGHT,
-    _INTERVAL_PLOT_WIDTH,
-    _extract_level_counts,
-    _format_level_annotation,
-    _get_metric_display_label,
-    _interval_plot_figsize,
-    _is_plottable_level,
-    _resolve_metric_key,
-)
 from model_auditor.schemas import (
     FeatureEvaluation,
     LevelEvaluation,
@@ -96,66 +91,64 @@ def _two_feature_score_eval() -> ScoreEvaluation:
     )
 
 
+def _caption(fig) -> str:
+    """Return the figure-level text (the "Not drawn" caption)."""
+    return "\n".join(text.get_text() for text in fig.texts)
+
+
+def _ytick_labels(ax) -> list[str]:
+    return [t.get_text() for t in ax.get_yticklabels()]
+
+
 # ===========================================================================
-# TestIsPlottableLevel
+# Level plottability: which levels are drawn
 # ===========================================================================
 
 
-class TestIsPlottableLevel:
-    """Unit tests for _is_plottable_level."""
-
-    def test_plottable_with_valid_score_and_interval(self):
-        lm = LevelMetric(name="s", label="S", score=0.8, interval=(0.7, 0.9))
-        assert _is_plottable_level(lm)
-
-    def test_not_plottable_nan_score(self):
-        lm = LevelMetric(name="s", label="S", score=float("nan"), interval=(0.7, 0.9))
-        assert not _is_plottable_level(lm)
-
-    def test_not_plottable_none_interval(self):
-        lm = LevelMetric(name="s", label="S", score=0.8, interval=None)
-        assert not _is_plottable_level(lm)
-
-    def test_not_plottable_nan_lower_bound(self):
-        lm = LevelMetric(name="s", label="S", score=0.8, interval=(float("nan"), 0.9))
-        assert not _is_plottable_level(lm)
-
-    def test_not_plottable_nan_upper_bound(self):
-        lm = LevelMetric(name="s", label="S", score=0.8, interval=(0.7, float("nan")))
-        assert not _is_plottable_level(lm)
-
-    def test_plottable_integer_score(self):
+@pytest.mark.parametrize(
+    ("score", "interval", "drawn"),
+    [
+        (0.8, (0.7, 0.9), True),
+        (float("nan"), (0.7, 0.9), False),
+        (0.8, None, False),
+        (0.8, (float("nan"), 0.9), False),
+        (0.8, (0.7, float("nan")), False),
         # Integer scores are valid; the check must not crash on them.
-        lm = LevelMetric(name="n", label="N", score=100, interval=(90, 110))
-        assert _is_plottable_level(lm)
-
-    def test_plottable_score_zero(self):
-        """Score of 0.0 is a valid float, not NaN."""
-        lm = LevelMetric(name="s", label="S", score=0.0, interval=(0.0, 0.05))
-        assert _is_plottable_level(lm)
+        (100, (90, 110), True),
+        # Score of 0.0 is a valid float, not NaN.
+        (0.0, (0.0, 0.05), True),
+        (float("inf"), (0.1, 0.9), False),
+        (0.5, (0.1, float("inf")), False),
+        (0.5, (0.9, 0.1), False),
+    ],
+)
+def test_level_is_drawn_only_with_finite_score_and_ordered_bounds(
+    score, interval, drawn
+):
+    results = _make_score_eval(
+        {
+            "grp": _make_feature(
+                "grp",
+                "Group",
+                {
+                    "ref": _make_level("ref", 0.5, (0.4, 0.6)),
+                    "X": _make_level("X", score, interval),
+                },
+            )
+        }
+    )
+    fig, ax = results.plot_metric_intervals("sensitivity")["grp"]
+    assert ("X" in _ytick_labels(ax)) is drawn
+    assert ("X:" in _caption(fig)) is not drawn
 
 
 # ===========================================================================
-# TestResolveMetricKey
+# TestMetricSelection: name/label resolution and axis labels
 # ===========================================================================
 
 
-class TestResolveMetricKey:
-    """Unit tests for _resolve_metric_key."""
-
-    def _features(self) -> "dict[str, FeatureEvaluation]":
-        feval = _make_feature("sex", "Sex", {"M": _make_level("M", 0.85, (0.80, 0.90))})
-        return {"sex": feval}
-
-    def test_exact_name_match(self):
-        features = self._features()
-        key = _resolve_metric_key("sensitivity", ["sex"], features)
-        assert key == "sensitivity"
-
-    def test_label_match(self):
-        features = self._features()
-        key = _resolve_metric_key("Sensitivity", ["sex"], features)
-        assert key == "sensitivity"
+class TestMetricSelection:
+    """Metric selectors resolve by name first, then label."""
 
     def test_name_takes_priority_over_label(self):
         """When name and label are both valid selectors, name wins."""
@@ -170,43 +163,45 @@ class TestResolveMetricKey:
             name="auprc", label="auroc", score=0.8, interval=(0.75, 0.85)
         )
         feval.levels["lvl"] = leval
-        key = _resolve_metric_key("auroc", ["f"], {"f": feval})
-        assert key == "auroc"
+        _, ax = _make_score_eval({"f": feval}).plot_metric_intervals("auroc")["f"]
+        assert ax.get_xlabel() == "AUPRC"
+        assert ax.lines[0].get_xdata().tolist() == [0.9]
 
-    def test_unknown_metric_raises_value_error(self):
-        features = self._features()
-        with pytest.raises(ValueError, match="not found"):
-            _resolve_metric_key("nonexistent", ["sex"], features)
+    def test_label_selects_metric_by_its_name(self):
+        _, ax = _two_feature_score_eval().plot_metric_intervals("Sensitivity")["sex"]
+        assert ax.get_xlabel() == "Sensitivity"
+        assert ax.lines[0].get_xdata().tolist() == [0.85, 0.78]
 
-    def test_error_message_lists_available_names_and_labels(self):
-        features = self._features()
-        with pytest.raises(ValueError) as exc_info:
-            _resolve_metric_key("nonexistent", ["sex"], features)
-        msg = str(exc_info.value)
-        # Both the internal name and the display label must appear in the message.
-        assert "sensitivity" in msg
-        assert "Sensitivity" in msg
+    def test_axis_label_falls_back_to_metric_name(self):
+        """A feature whose levels lack the metric is labelled with its name.
 
-
-# ===========================================================================
-# TestGetMetricDisplayLabel
-# ===========================================================================
-
-
-class TestGetMetricDisplayLabel:
-    """Unit tests for _get_metric_display_label."""
-
-    def test_returns_label_from_first_matching_level(self):
-        feval = _make_feature("sex", "Sex", {"M": _make_level("M", 0.85, (0.80, 0.90))})
-        assert _get_metric_display_label("sensitivity", feval) == "Sensitivity"
-
-    def test_falls_back_to_key_for_empty_feature(self):
-        feval = FeatureEvaluation(name="f", label="F")
-        assert _get_metric_display_label("missing_key", feval) == "missing_key"
-
-    def test_falls_back_to_key_when_metric_absent_from_all_levels(self):
-        feval = _make_feature("sex", "Sex", {"M": _make_level("M", 0.85, (0.80, 0.90))})
-        assert _get_metric_display_label("auroc", feval) == "auroc"
+        Only the Overall comparator is drawn for such features, so the axis
+        label cannot come from the feature's own levels.
+        """
+        absent = LevelEvaluation(name="lvl")
+        absent.metrics["auroc"] = LevelMetric(
+            name="auroc", label="AUROC", score=0.9, interval=(0.85, 0.95)
+        )
+        results = _make_score_eval(
+            {
+                "overall": _make_feature(
+                    "overall",
+                    "Overall",
+                    {"Overall": _make_level("Overall", 0.82, (0.78, 0.86))},
+                ),
+                "sex": _make_feature(
+                    "sex", "Sex", {"M": _make_level("M", 0.85, (0.80, 0.90))}
+                ),
+                "empty": FeatureEvaluation(name="empty", label="Empty"),
+                "absent": _make_feature("absent", "Absent", {"lvl": absent}),
+            }
+        )
+        plots = results.plot_metric_intervals("sensitivity", include_overall=True)
+        assert plots["sex"][1].get_xlabel() == "Sensitivity"
+        for fname in ("empty", "absent"):
+            ax = plots[fname][1]
+            assert _ytick_labels(ax) == ["Overall"], fname
+            assert ax.get_xlabel() == "sensitivity", fname
 
 
 # ===========================================================================
@@ -372,7 +367,9 @@ class TestPlotMetricIntervalsErrors:
         with pytest.raises(ValueError) as exc_info:
             results.plot_metric_intervals("completely_made_up_metric")
         msg = str(exc_info.value)
+        # Both the internal name and the display label must appear in the message.
         assert "sensitivity" in msg
+        assert "Sensitivity" in msg
 
     def test_all_levels_no_ci_are_named_in_placeholder_plot(self):
         """Groups without estimable intervals remain explicitly visible."""
@@ -563,116 +560,97 @@ def _score_eval_with_overall() -> ScoreEvaluation:
     )
 
 
-# ===========================================================================
-# TestExtractLevelCounts
-# ===========================================================================
+def _annotation_for(
+    counts: "dict[str, float]",
+    n_overall: "int | None" = None,
+    include_sample_size: bool = True,
+    include_class_balance: bool = True,
+) -> list[str]:
+    """Render one level carrying ``counts`` and return its annotation texts.
 
-
-class TestExtractLevelCounts:
-    """Unit tests for _extract_level_counts."""
-
-    def _leval(self, **kwargs) -> LevelEvaluation:
-        leval = LevelEvaluation(name="test")
-        for name, value in kwargs.items():
-            leval.metrics[name] = LevelMetric(
-                name=name, label=name.upper(), score=value
-            )
-        return leval
-
-    def test_empty_level_returns_none_triple(self):
-        assert _extract_level_counts(LevelEvaluation(name="t")) == (None, None, None)
-
-    def test_direct_n_only(self):
-        n, n_pos, n_neg = _extract_level_counts(self._leval(n=50))
-        assert n == 50
-        assert n_pos is None
-        assert n_neg is None
-
-    def test_all_direct_metrics(self):
-        assert _extract_level_counts(self._leval(n=20, n_pos=8, n_neg=12)) == (
-            20,
-            8,
-            12,
+    ``n_overall`` adds an ``overall`` feature whose ``n`` is the percentage
+    denominator; it is not drawn as a comparator.
+    """
+    leval = _make_level("L", 0.8, (0.7, 0.9))
+    for name, value in counts.items():
+        leval.metrics[name] = LevelMetric(name=name, label=name.upper(), score=value)
+    features = {"grp": _make_feature("grp", "Group", {"L": leval})}
+    if n_overall is not None:
+        overall_leval = LevelEvaluation(name="Overall")
+        overall_leval.metrics["n"] = LevelMetric(name="n", label="N", score=n_overall)
+        features["overall"] = _make_feature(
+            "overall", "Overall", {"Overall": overall_leval}
         )
-
-    def test_derives_n_pos_from_n_tp_n_fn(self):
-        _, n_pos, _ = _extract_level_counts(self._leval(n_tp=3, n_fn=5))
-        assert n_pos == 8
-
-    def test_derives_n_neg_from_n_tn_n_fp(self):
-        _, _, n_neg = _extract_level_counts(self._leval(n_tn=7, n_fp=2))
-        assert n_neg == 9
-
-    def test_derives_n_from_derived_n_pos_and_n_neg(self):
-        n, n_pos, n_neg = _extract_level_counts(
-            self._leval(n_tp=3, n_fn=5, n_tn=7, n_fp=2)
-        )
-        assert n_pos == 8
-        assert n_neg == 9
-        assert n == 17
-
-    def test_derives_n_from_all_four_components(self):
-        n, _, _ = _extract_level_counts(self._leval(n_tp=2, n_tn=3, n_fp=4, n_fn=5))
-        assert n == 14
-
-    def test_nan_count_metric_treated_as_missing(self):
-        leval = LevelEvaluation(name="t")
-        leval.metrics["n"] = LevelMetric(name="n", label="N", score=float("nan"))
-        n, _, _ = _extract_level_counts(leval)
-        assert n is None
-
-    def test_direct_n_pos_wins_over_component_derivation(self):
-        """Explicit n_pos metric overrides the n_tp+n_fn derivation path."""
-        _, n_pos, _ = _extract_level_counts(self._leval(n_pos=10, n_tp=3, n_fn=5))
-        assert n_pos == 10
+    _, ax = _make_score_eval(features).plot_metric_intervals(
+        "sensitivity",
+        feature_names=["grp"],
+        include_overall=False,
+        include_sample_size=include_sample_size,
+        include_class_balance=include_class_balance,
+    )["grp"]
+    return _annotation_texts(ax)
 
 
 # ===========================================================================
-# TestFormatLevelAnnotation
+# Annotation counts: read or derived from level metrics
 # ===========================================================================
 
 
-class TestFormatLevelAnnotation:
-    """Unit tests for _format_level_annotation."""
+@pytest.mark.parametrize(
+    ("counts", "expected"),
+    [
+        # No count metrics: every value is NA.
+        ({}, "N: NA (NA)\nN Pos: NA (NA)"),
+        ({"n": 50}, "N: 50 (NA)\nN Pos: NA (NA)"),
+        ({"n": 20, "n_pos": 8, "n_neg": 12}, "N: 20 (NA)\nN Pos: 8 (40.0%)"),
+        # n_pos = n_tp + n_fn.
+        ({"n_tp": 3, "n_fn": 5}, "N: NA (NA)\nN Pos: 8 (NA)"),
+        # n_neg = n_tn + n_fp = 9, seen through n and the positive share.
+        ({"n_pos": 3, "n_tn": 7, "n_fp": 2}, "N: 12 (NA)\nN Pos: 3 (25.0%)"),
+        # n is derived from the derived n_pos (8) and n_neg (9).
+        (
+            {"n_tp": 3, "n_fn": 5, "n_tn": 7, "n_fp": 2},
+            "N: 17 (NA)\nN Pos: 8 (47.1%)",
+        ),
+        (
+            {"n_tp": 2, "n_tn": 3, "n_fp": 4, "n_fn": 5},
+            "N: 14 (NA)\nN Pos: 7 (50.0%)",
+        ),
+        # A NaN count metric is treated as missing.
+        ({"n": float("nan")}, "N: NA (NA)\nN Pos: NA (NA)"),
+        # An explicit n_pos metric overrides the n_tp + n_fn derivation.
+        ({"n_pos": 10, "n_tp": 3, "n_fn": 5}, "N: NA (NA)\nN Pos: 10 (NA)"),
+    ],
+)
+def test_annotation_counts(counts, expected):
+    assert _annotation_for(counts) == [expected]
 
-    def test_both_disabled_empty_string(self):
-        assert _format_level_annotation(10, 100, 4, 6, False, False) == ""
 
-    def test_sample_size_only(self):
-        assert _format_level_annotation(10, 100, 4, 6, True, False) == "N: 10 (10.0%)"
+# ===========================================================================
+# Annotation format: fragments, percentages and NA placeholders
+# ===========================================================================
 
-    def test_class_balance_only(self):
-        assert (
-            _format_level_annotation(10, 100, 4, 6, False, True) == "N Pos: 4 (40.0%)"
-        )
+_COUNTS = {"n": 10, "n_pos": 4, "n_neg": 6}
 
-    def test_both_enabled_newline_joined(self):
-        assert (
-            _format_level_annotation(10, 100, 4, 6, True, True)
-            == "N: 10 (10.0%)\nN Pos: 4 (40.0%)"
-        )
 
-    def test_sample_size_none_n_level_gives_na_na(self):
-        assert _format_level_annotation(None, 100, 4, 6, True, False) == "N: NA (NA)"
-
-    def test_sample_size_none_n_overall_gives_n_na(self):
-        assert _format_level_annotation(10, None, 4, 6, True, False) == "N: 10 (NA)"
-
-    def test_sample_size_zero_n_overall_gives_n_na(self):
-        assert _format_level_annotation(10, 0, 4, 6, True, False) == "N: 10 (NA)"
-
-    def test_class_balance_none_n_pos_gives_na_na(self):
-        assert (
-            _format_level_annotation(10, 100, None, 6, False, True) == "N Pos: NA (NA)"
-        )
-
-    def test_class_balance_none_n_neg_gives_n_na(self):
-        assert (
-            _format_level_annotation(10, 100, 4, None, False, True) == "N Pos: 4 (NA)"
-        )
-
-    def test_class_balance_zero_denom_gives_n_na(self):
-        assert _format_level_annotation(10, 100, 0, 0, False, True) == "N Pos: 0 (NA)"
+@pytest.mark.parametrize(
+    ("counts", "n_overall", "sample_size", "class_balance", "expected"),
+    [
+        (_COUNTS, 100, True, False, "N: 10 (10.0%)"),
+        (_COUNTS, 100, False, True, "N Pos: 4 (40.0%)"),
+        (_COUNTS, 100, True, True, "N: 10 (10.0%)\nN Pos: 4 (40.0%)"),
+        ({}, 100, True, False, "N: NA (NA)"),
+        (_COUNTS, None, True, False, "N: 10 (NA)"),
+        # A zero overall denominator gives NA rather than a percentage.
+        (_COUNTS, 0, True, False, "N: 10 (NA)"),
+        ({"n": 10, "n_neg": 6}, 100, False, True, "N Pos: NA (NA)"),
+        ({"n": 10, "n_pos": 4}, 100, False, True, "N Pos: 4 (NA)"),
+        ({"n": 10, "n_pos": 0, "n_neg": 0}, 100, False, True, "N Pos: 0 (NA)"),
+    ],
+)
+def test_annotation_format(counts, n_overall, sample_size, class_balance, expected):
+    texts = _annotation_for(counts, n_overall, sample_size, class_balance)
+    assert texts == [expected]
 
 
 # ===========================================================================
@@ -981,40 +959,31 @@ class TestPlotMetricIntervalsAnnotations:
 
 
 # ===========================================================================
-# TestIntervalPlotFigsize
+# Figure size per number of drawn levels
 # ===========================================================================
 
 
-class TestIntervalPlotFigsize:
-    """Unit tests for _interval_plot_figsize helper."""
-
-    def test_returns_tuple_of_two_floats(self):
-        w, h = _interval_plot_figsize(5)
-        assert isinstance(w, float)
-        assert isinstance(h, float)
-
-    def test_width_is_constant(self):
-        w1, _ = _interval_plot_figsize(2)
-        w2, _ = _interval_plot_figsize(10)
-        assert w1 == w2 == _INTERVAL_PLOT_WIDTH
-
-    def test_height_scales_with_level_count(self):
-        _, h_small = _interval_plot_figsize(3)
-        _, h_large = _interval_plot_figsize(10)
-        assert h_large > h_small
-
-    def test_height_equals_per_level_times_count_when_above_minimum(self):
-        n = 20  # well above minimum
-        _, h = _interval_plot_figsize(n)
-        assert h == n * _INTERVAL_PLOT_HEIGHT_PER_LEVEL
-
-    def test_height_respects_minimum(self):
-        _, h = _interval_plot_figsize(1)
-        assert h == _INTERVAL_PLOT_MIN_HEIGHT
-
-    def test_zero_levels_returns_minimum_height(self):
-        _, h = _interval_plot_figsize(0)
-        assert h == _INTERVAL_PLOT_MIN_HEIGHT
+@pytest.mark.parametrize(
+    ("n_levels", "height"),
+    [
+        # Below the minimum, the height is floored at 2.5 inches.
+        (1, 2.5),
+        (3, 2.5),
+        # Above it, each level gets 0.55 inches.
+        (10, 5.5),
+        (20, 11.0),
+    ],
+)
+def test_figure_size_follows_level_count(n_levels, height):
+    levels = {
+        f"L{i}": _make_level(f"L{i}", 0.80, (0.75, 0.85)) for i in range(n_levels)
+    }
+    results = _make_score_eval({"grp": _make_feature("grp", "Group", levels)})
+    fig, _ = results.plot_metric_intervals("sensitivity")["grp"]
+    width, actual = fig.get_size_inches()
+    # Width is constant; height scales linearly above the minimum.
+    assert width == 8.0
+    assert actual == pytest.approx(height)
 
 
 # ===========================================================================
@@ -1062,7 +1031,7 @@ class TestIntervalPlotFigureScaling:
         plots = results.plot_metric_intervals("sensitivity")
         w_sex = plots["sex"][0].get_size_inches()[0]
         w_age = plots["age"][0].get_size_inches()[0]
-        assert w_sex == w_age == _INTERVAL_PLOT_WIDTH
+        assert w_sex == w_age == 8.0
 
     def test_overall_comparator_increases_figure_height(self):
         """Including Overall adds one effective level to sizing."""
@@ -1204,13 +1173,3 @@ def test_interval_can_exclude_point_estimate(rotate):
     assert points.tolist() == [0.9]
     segment = ax.collections[0].get_segments()[0]
     assert segment[:, 1 if rotate else 0].tolist() == [0.5, 0.8]
-
-
-@pytest.mark.parametrize(
-    "score,interval",
-    [(float("inf"), (0.1, 0.9)), (0.5, (0.1, float("inf"))), (0.5, (0.9, 0.1))],
-)
-def test_nonfinite_or_reversed_interval_is_not_plottable(score, interval):
-    assert not _is_plottable_level(
-        _make_level("A", score, interval).metrics["sensitivity"]
-    )
