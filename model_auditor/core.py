@@ -381,6 +381,34 @@ class Auditor:
         )
         self.scores[score.name] = score
 
+    def set_threshold(
+        self, score_name: str, threshold: Optional[ThresholdSpec]
+    ) -> None:
+        """Replace a registered score's threshold, keeping its label.
+
+        Args:
+            score_name: Registered score name.
+            threshold: New scalar or ConditionalThreshold, as in add_score(); None
+                clears the policy.
+
+        Raises:
+            ValueError: score_name is not a registered score.
+
+        Example:
+            >>> import warnings
+            >>> import pandas as pd
+            >>> from model_auditor import Auditor
+            >>> auditor = Auditor(pd.DataFrame({"p": [0.9, 0.4, 0.3], "y": [1, 1, 0]}))
+            >>> auditor.add_outcome("y")
+            >>> auditor.add_score("p", label="Risk")
+            >>> with warnings.catch_warnings():
+            ...     warnings.simplefilter("ignore")
+            ...     auditor.set_threshold("p", auditor.optimize_score_threshold("p"))
+            >>> auditor.scores["p"].label, auditor.scores["p"].threshold
+            ('Risk', 0.4)"""
+        score = self._registered_score(score_name)
+        self.scores[score_name] = replace(score, threshold=threshold)
+
     def add_outcome(self, name: str, mapping: Optional[dict[Any, int]] = None) -> None:
         """Register truth and populate the owned DataFrame's ``_truth`` column.
 
@@ -667,6 +695,7 @@ class Auditor:
         *,
         inference: Optional[InferenceConfig] = None,
         cohort: Optional[str] = None,
+        progress: bool = True,
     ) -> ScoreEvaluation:
         """Evaluate model performance for a given score across all features.
 
@@ -687,6 +716,7 @@ class Auditor:
                 and thresholds, with no selection correction.
             cohort: Optional evaluation-cohort identifier saved with provenance;
                 default None.
+            progress: Show a tqdm progress bar over features; default True.
 
         Returns:
             ScoreEvaluation object containing metrics for all features and levels.
@@ -698,8 +728,7 @@ class Auditor:
 
         Notes:
             Follows the result and validation contract in the Auditor class
-            docstring. See InferenceConfig for bootstrap failure diagnostics.
-            A tqdm feature progress bar is displayed during evaluation."""
+            docstring. See InferenceConfig for bootstrap failure diagnostics."""
         if not self.metrics:
             raise ValueError(
                 "Please define at least one metric with .set_metrics() first"
@@ -711,7 +740,11 @@ class Auditor:
             metadata=self._metadata(prepared),
         )
         with tqdm(
-            prepared.features.values(), position=0, leave=True, desc="Features"
+            prepared.features.values(),
+            position=0,
+            leave=True,
+            desc="Features",
+            disable=not progress,
         ) as pbar:
             for feature in pbar:
                 pbar.set_postfix({"name": feature.name})
@@ -733,6 +766,7 @@ class Auditor:
         inference: Optional[InferenceConfig] = None,
         cohort: Optional[str] = None,
         error_metric: Optional[AuditorErrorMetric] = None,
+        progress: bool = True,
     ) -> ErrorEvaluation:
         """Analyse feature-level odds of confusion-matrix group membership.
 
@@ -765,6 +799,7 @@ class Auditor:
                 implementing AuditorErrorMetric; default None uses OddsRatio().
                 Its name, label, parameters and exact_interval are recorded in
                 metadata["error_metric_details"].
+            progress: Show a transient tqdm bar over resamples; default True.
 
         Returns:
             ErrorEvaluation containing one ScoreEvaluation per confusion group.
@@ -806,6 +841,7 @@ class Auditor:
             metric,
             n_bootstraps,
             prepared.config,
+            progress,
         )
         for group_col, by_feature in by_group.items():
             error_eval.groups[group_col] = ScoreEvaluation(
@@ -827,6 +863,7 @@ class Auditor:
         n_bootstraps: Optional[int] = 1000,
         inference: Optional[InferenceConfig] = None,
         cohort: Optional[str] = None,
+        progress: bool = True,
     ) -> CalibrationEvaluation:
         """Evaluate probability accuracy and fixed-bin reliability by subgroup.
 
@@ -838,6 +875,7 @@ class Auditor:
                 analytic rate intervals.
             inference: As in evaluate_metrics().
             cohort: As in evaluate_metrics().
+            progress: Show a tqdm progress bar over features; default True.
 
         Returns:
             CalibrationEvaluation with a bins DataFrame and a ScoreEvaluation summary,
@@ -881,6 +919,7 @@ class Auditor:
             bins,
             n_bootstraps,
             prepared.config,
+            progress,
         )
         summary = ScoreEvaluation(score_name, prepared.label, features=features)
         metadata["metrics"] = [
@@ -947,6 +986,7 @@ class Auditor:
         ] = None,
         alpha: Optional[float] = None,
         direction: Optional[_Mapping[str, Literal["higher", "lower"]]] = None,
+        progress: bool = True,
     ) -> ScoreEvaluation:
         """Compare paired scores on the same rows using configured metrics.
 
@@ -987,6 +1027,7 @@ class Auditor:
                 Each bound has level 1 - alpha; there is no default.
             direction: {metric: "higher" | "lower"} overrides of the metric's
                 own direction, for example for a custom metric or a count.
+            progress: Show a tqdm progress bar over features; default True.
 
         Returns:
             New ScoreEvaluation with original-sample metric contrasts and interval
@@ -1097,7 +1138,9 @@ class Auditor:
             reference["_binary_pred"] = boot["__reference_binary"]
             return boot, plan.apply(reference)
 
-        for feature in prepared.features.values():
+        for feature in tqdm(
+            prepared.features.values(), desc="Features", disable=not progress
+        ):
             result.features[feature.name] = evaluate_paired_feature(
                 paired,
                 feature,
@@ -1129,6 +1172,7 @@ class Auditor:
         ] = None,
         alpha: Optional[float] = None,
         direction: Optional[_Mapping[str, Literal["higher", "lower"]]] = None,
+        progress: bool = True,
     ) -> ScoreEvaluation:
         """Compare each subgroup with an observed reference using configured metrics.
 
@@ -1156,6 +1200,7 @@ class Auditor:
             boundary: Explicit null boundary, as in compare_scores().
             alpha: One-sided significance level, as in compare_scores().
             direction: Per-metric direction overrides, as in compare_scores().
+            progress: Show a transient tqdm bar over resamples; default True.
 
         Returns:
             New ScoreEvaluation holding only the requested feature, with the
@@ -1189,7 +1234,8 @@ class Auditor:
             prepared.data, feature, prepared.config.missing
         )
         if not isinstance(reference, str):
-            matches = data.loc[data[feature] == reference, feature]
+            raw = prepared.data[feature]
+            matches = raw[(raw == reference).fillna(False).to_numpy(dtype=bool)]
             reference = str(matches.iloc[0]) if len(matches) else str(reference)
         if reference not in set(data[feature].astype(str)):
             raise ValueError("Reference must be an observed feature level.")
@@ -1214,6 +1260,7 @@ class Auditor:
             contrast,
             n_bootstraps,
             prepared.config,
+            progress,
         )
         return result
 
