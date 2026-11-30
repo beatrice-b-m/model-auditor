@@ -177,80 +177,130 @@ def style_table(
     return display.style.apply(lambda _: styles, axis=None)
 
 
-def style_dataframe(
-    evaluation: ErrorEvaluation,
-    n_decimals: int = 3,
-    metric_labels: bool = False,
-    include_count_metrics: bool = False,
-    low_color: str = "#f8d7da",
-    medium_color: str = "#fff3cd",
-    high_color: str = "#d4edda",
-) -> Styler:
-    """Render style dataframe; see the public method for options."""
-    numeric_df = evaluation.to_dataframe(metric_labels=metric_labels)
-    if numeric_df.empty:
-        return numeric_df.style
+def error_metric_columns(
+    evaluation: ErrorEvaluation, metric_labels: bool
+) -> tuple[str, str, str]:
+    """Estimate, CI lower and CI upper column names for the error metric.
 
-    or_col_name = "Odds Ratio" if metric_labels else "odds_ratio"
+    IDs give "<name>", "<name>_ci_lower" and "<name>_ci_upper". Labels give
+    "<label>" and "<label> 95% CI Lower"/"Upper" at the configured confidence
+    level, abbreviated to "OR" for the odds ratio.
+    """
+    name = evaluation.metadata.get("error_metric", "odds_ratio")
+    if not metric_labels:
+        return name, f"{name}_ci_lower", f"{name}_ci_upper"
+    label = next(
+        (
+            level.metrics[name].label
+            for group in evaluation.groups.values()
+            for feature in group.features.values()
+            for level in feature.levels.values()
+            if name in level.metrics
+        ),
+        "Odds Ratio" if name == "odds_ratio" else name,
+    )
+    prefix = "OR" if name == "odds_ratio" else label
     confidence = 100 * evaluation.metadata.get("inference", {}).get(
         "confidence_level", 0.95
     )
-    or_ci_lower_name = (
-        f"OR {confidence:g}% CI Lower" if metric_labels else "odds_ratio_ci_lower"
-    )
-    or_ci_upper_name = (
-        f"OR {confidence:g}% CI Upper" if metric_labels else "odds_ratio_ci_upper"
+    return (
+        label,
+        f"{prefix} {confidence:g}% CI Lower",
+        f"{prefix} {confidence:g}% CI Upper",
     )
 
-    # CI bound columns are folded into the OR display string; drop them from
-    # the visible output so the table stays narrow.
-    ci_col_names = {or_ci_lower_name, or_ci_upper_name}
-    display_cols = [c for c in numeric_df.columns if c[1] not in ci_col_names]
 
-    # Build display DataFrame (string-formatted, no CI bound columns).
-    display_df = pd.DataFrame(
-        index=numeric_df.index,
-        columns=pd.MultiIndex.from_tuples(display_cols),
-        dtype=object,
+def error_table(evaluation: ErrorEvaluation, metric_labels: bool) -> pd.DataFrame:
+    """Numeric wide error table; see ErrorEvaluation.to_dataframe."""
+    if not evaluation.groups:
+        return pd.DataFrame()
+    nan = float("nan")
+    key = evaluation.metadata.get("error_metric", "odds_ratio")
+    estimate, lower, upper = error_metric_columns(evaluation, metric_labels)
+    total = evaluation.global_total_n or nan
+    support = evaluation.support_data
+
+    keys: list[tuple[str, str]] = []
+    records: list[dict[tuple[str, str], float]] = []
+    # All groups are evaluated over the same features and levels.
+    for feature in next(iter(evaluation.groups.values())).features.values():
+        for level_name in feature.levels:
+            counts = {
+                group: support.get(group, {}).get(feature.name, {}).get(level_name, {})
+                for group in evaluation.groups
+            }
+            n = {group: int(c.get("n", 0)) for group, c in counts.items()}
+            n_pos = n.get("tp", 0) + n.get("fn", 0)
+            n_neg = n.get("tn", 0) + n.get("fp", 0)
+            # Neg % is omitted: it is 1 - Pos %.
+            record = {
+                ("Overall", "N"): n_pos + n_neg,
+                ("Overall", "% overall"): (n_pos + n_neg) / total,
+                ("Overall", "N_pos"): n_pos,
+                ("Overall", "N_neg"): n_neg,
+                ("Overall", "Pos %"): n_pos / (n_pos + n_neg) if n_pos + n_neg else nan,
+            }
+            for group, result in evaluation.groups.items():
+                section = group.upper()
+                metric = (
+                    result.features[feature.name].levels[level_name].metrics.get(key)
+                )
+                interval = (metric.interval if metric else None) or (nan, nan)
+                record[(section, "N")] = n[group]
+                record[(section, "% overall")] = float(
+                    counts[group].get("pct_overall", 0.0)
+                )
+                record[(section, "% group")] = float(
+                    counts[group].get("pct_group", 0.0)
+                )
+                record[(section, estimate)] = metric.score if metric else nan
+                record[(section, lower)] = interval[0]
+                record[(section, upper)] = interval[1]
+            keys.append((feature.label, level_name))
+            records.append(record)
+
+    frame = pd.DataFrame(
+        records, index=pd.MultiIndex.from_tuples(keys, names=["feature", "level"])
     )
-    for col in display_cols:
-        section, metric = col
-        if metric == or_col_name:
-            # Fold CI bounds inline: 'or (lo, hi)' when available.
-            ci_lower_col = (section, or_ci_lower_name)
-            ci_upper_col = (section, or_ci_upper_name)
-            formatted = []
-            for idx in numeric_df.index:
-                or_val = numeric_df.loc[idx, col]
-                if pd.isna(or_val):
-                    formatted.append("—")
-                else:
-                    lo = (
-                        numeric_df.loc[idx, ci_lower_col]
-                        if ci_lower_col in numeric_df.columns
-                        else float("nan")
-                    )
-                    hi = (
-                        numeric_df.loc[idx, ci_upper_col]
-                        if ci_upper_col in numeric_df.columns
-                        else float("nan")
-                    )
-                    if not pd.isna(lo) and not pd.isna(hi):
-                        formatted.append(
-                            f"{or_val:.{n_decimals}f} ({lo:.{n_decimals}f}, {hi:.{n_decimals}f})"
-                        )
-                    else:
-                        formatted.append(f"{or_val:.{n_decimals}f}")
-            display_df[col] = formatted
-        elif metric in ("N", "N_pos", "N_neg"):
-            # Integer counts: thousands separator, em dash for NaN.
-            display_df[col] = [
-                "—" if pd.isna(v) else f"{int(v):,}" for v in numeric_df[col]
+    frame.columns = pd.MultiIndex.from_tuples(list(frame.columns))
+    return frame
+
+
+def _estimate_text(value: float, lower: float, upper: float, n_decimals: int) -> str:
+    if pd.isna(value):
+        return "\u2014"
+    text = f"{value:.{n_decimals}f}"
+    if pd.isna(lower) or pd.isna(upper):
+        return text
+    return f"{text} ({lower:.{n_decimals}f}, {upper:.{n_decimals}f})"
+
+
+def format_error_table(
+    evaluation: ErrorEvaluation, n_decimals: int, metric_labels: bool
+) -> Styler:
+    """Formatted error table; see ErrorEvaluation.style_dataframe.
+
+    Estimates fold their interval into one cell, CI columns are dropped,
+    integer columns get thousands separators and NaN shows as an em dash.
+    """
+    numeric = error_table(evaluation, metric_labels)
+    if numeric.empty:
+        return numeric.style
+    estimate, lower, upper = error_metric_columns(evaluation, metric_labels)
+    display: dict[tuple[str, str], list[str]] = {}
+    for (section, column), values in numeric.items():
+        if column in (lower, upper):
+            continue
+        if column == estimate:
+            cells = [
+                _estimate_text(*bounds, n_decimals)
+                for bounds in zip(
+                    values, numeric[(section, lower)], numeric[(section, upper)]
+                )
             ]
+        elif pd.api.types.is_integer_dtype(values):
+            cells = [f"{v:,}" for v in values]
         else:
-            # Percentages and ratios: fixed decimal, em dash for NaN.
-            display_df[col] = [
-                "—" if pd.isna(v) else f"{v:.{n_decimals}f}" for v in numeric_df[col]
-            ]
-
-    return display_df.style
+            cells = ["\u2014" if pd.isna(v) else f"{v:.{n_decimals}f}" for v in values]
+        display[(section, column)] = cells
+    return pd.DataFrame(display, index=numeric.index, dtype=object).style
