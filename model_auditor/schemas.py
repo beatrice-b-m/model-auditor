@@ -1,8 +1,12 @@
-"""Data schemas for model auditor evaluation results.
+"""Public configuration and result dataclasses.
 
-This module defines the data structures used to store and organize
-evaluation results, including features, scores, outcomes, and their
-associated metrics at various levels of aggregation.
+Configuration comes first: ``InferenceConfig``, ``AuditorFeature``,
+``ConditionalThreshold`` (with the ``ThresholdSpec`` alias), ``AuditorScore``
+and ``AuditorOutcome`` describe what to evaluate and how. Results follow:
+``HypothesisTestResult``, ``LevelMetric``, ``LevelEvaluation``,
+``FeatureEvaluation``, ``ScoreEvaluation``, ``ErrorEvaluation`` and
+``CalibrationEvaluation`` store evaluation output for features, scores and
+outcomes at each level of aggregation, with their DataFrame exports.
 """
 
 from __future__ import annotations
@@ -117,6 +121,111 @@ class InferenceConfig:
             or self.random_state < 0
         ):
             raise ValueError("random_state must be a nonnegative integer or None.")
+
+
+@dataclass
+class AuditorFeature:
+    """Configuration for a stratification feature.
+
+    Defines a column in the data that will be used to stratify metric
+    evaluation into subgroups.
+
+    Attributes:
+        name: Column name in the DataFrame.
+        label: Display label for the feature (defaults to name if None).
+    """
+
+    name: str
+    """Column name in the DataFrame."""
+    label: Optional[str] = None
+    """Display label for the feature (defaults to name if None)."""
+
+
+@dataclass
+class ConditionalThreshold:
+    """Select a finite decision threshold from a row's feature value.
+
+    Args:
+        feature: Existing column used for lookup; need not be registered as a subgroup.
+        levels: Mapping of original feature values (not display strings) to finite
+            numeric thresholds. Uses exact pandas mapping semantics.
+        default: Finite fallback for unmapped or missing values; default None.
+            Missing/unmapped rows without a default raise ValueError during use.
+
+    Notes:
+        Arguments are mutable dataclass fields. Validation happens when evaluated.
+        Scores >= their selected threshold are positive. Thresholds use the score's
+        units and need not be in [0, 1]. Calls may override the whole configuration.
+        Mapping keys can be nonstrings; dataclasses.asdict() is not necessarily
+        JSON-safe without application-specific key encoding.
+
+    Example:
+        >>> policy = ConditionalThreshold("region", {"North": 0.4}, default=0.5)
+        >>> policy.levels["North"]
+        0.4"""
+
+    feature: str
+    """Existing column used for lookup; need not be registered as a subgroup."""
+    levels: dict[Any, float]
+    """Mapping of original feature values (not display strings) to finite
+    numeric thresholds. Uses exact pandas mapping semantics."""
+    default: Optional[float] = None
+    """Finite fallback for unmapped or missing values; default None.
+    Missing/unmapped rows without a default raise ValueError during use."""
+
+
+ThresholdSpec = float | ConditionalThreshold
+"""Finite scalar or row-conditional policy; positive predictions use score >= threshold."""
+
+
+@dataclass
+class AuditorScore:
+    """Configuration for a prediction score column.
+
+    Defines a continuous score column that will be evaluated against
+    the ground truth outcome.
+
+    Attributes:
+        name: Column name in the DataFrame containing prediction scores.
+        label: Display label for the score (defaults to name if None).
+        threshold: Optional scalar or conditional threshold; default None.
+            Scores >= threshold are positive. Only decision metrics require a
+            threshold. Stored by reference and validated at evaluation time.
+    """
+
+    name: str
+    """Column name in the DataFrame containing prediction scores."""
+    label: Optional[str] = None
+    """Display label for the score (defaults to name if None)."""
+    threshold: Optional[ThresholdSpec] = None
+    """Optional scalar or conditional threshold; default None.
+    Scores >= threshold are positive. Only decision metrics require a
+    threshold. Stored by reference and validated at evaluation time."""
+
+
+@dataclass
+class AuditorOutcome:
+    """Configuration for the ground truth outcome column.
+
+    Defines the outcome (label) column that predictions are compared against.
+
+    Attributes:
+        name: Column name in the DataFrame containing ground truth labels.
+        mapping: Optional dictionary to convert outcome values to binary (0/1),
+            e.g., {"positive": 1, "negative": 0}. Default None uses values
+            directly. Unmapped values become missing; evaluation rejects them.
+            The dataclass retains mapping by reference; Auditor registration
+            deep-copies it.
+    """
+
+    name: str
+    """Column name in the DataFrame containing ground truth labels."""
+    mapping: Optional[dict[Any, int]] = None
+    """Optional dictionary to convert outcome values to binary (0/1),
+    e.g., {"positive": 1, "negative": 0}. Default None uses values
+    directly. Unmapped values become missing; evaluation rejects them.
+    The dataclass retains mapping by reference; Auditor registration
+    deep-copies it."""
 
 
 @dataclass
@@ -917,111 +1026,6 @@ class ScoreEvaluation:
             include_sample_size,
             include_class_balance,
         )
-
-
-@dataclass
-class AuditorFeature:
-    """Configuration for a stratification feature.
-
-    Defines a column in the data that will be used to stratify metric
-    evaluation into subgroups.
-
-    Attributes:
-        name: Column name in the DataFrame.
-        label: Display label for the feature (defaults to name if None).
-    """
-
-    name: str
-    """Column name in the DataFrame."""
-    label: Optional[str] = None
-    """Display label for the feature (defaults to name if None)."""
-
-
-@dataclass
-class ConditionalThreshold:
-    """Select a finite decision threshold from a row's feature value.
-
-    Args:
-        feature: Existing column used for lookup; need not be registered as a subgroup.
-        levels: Mapping of original feature values (not display strings) to finite
-            numeric thresholds. Uses exact pandas mapping semantics.
-        default: Finite fallback for unmapped or missing values; default None.
-            Missing/unmapped rows without a default raise ValueError during use.
-
-    Notes:
-        Arguments are mutable dataclass fields. Validation happens when evaluated.
-        Scores >= their selected threshold are positive. Thresholds use the score's
-        units and need not be in [0, 1]. Calls may override the whole configuration.
-        Mapping keys can be nonstrings; dataclasses.asdict() is not necessarily
-        JSON-safe without application-specific key encoding.
-
-    Example:
-        >>> policy = ConditionalThreshold("region", {"North": 0.4}, default=0.5)
-        >>> policy.levels["North"]
-        0.4"""
-
-    feature: str
-    """Existing column used for lookup; need not be registered as a subgroup."""
-    levels: dict[Any, float]
-    """Mapping of original feature values (not display strings) to finite
-    numeric thresholds. Uses exact pandas mapping semantics."""
-    default: Optional[float] = None
-    """Finite fallback for unmapped or missing values; default None.
-    Missing/unmapped rows without a default raise ValueError during use."""
-
-
-ThresholdSpec = float | ConditionalThreshold
-"""Finite scalar or row-conditional policy; positive predictions use score >= threshold."""
-
-
-@dataclass
-class AuditorScore:
-    """Configuration for a prediction score column.
-
-    Defines a continuous score column that will be evaluated against
-    the ground truth outcome.
-
-    Attributes:
-        name: Column name in the DataFrame containing prediction scores.
-        label: Display label for the score (defaults to name if None).
-        threshold: Optional scalar or conditional threshold; default None.
-            Scores >= threshold are positive. Only decision metrics require a
-            threshold. Stored by reference and validated at evaluation time.
-    """
-
-    name: str
-    """Column name in the DataFrame containing prediction scores."""
-    label: Optional[str] = None
-    """Display label for the score (defaults to name if None)."""
-    threshold: Optional[ThresholdSpec] = None
-    """Optional scalar or conditional threshold; default None.
-    Scores >= threshold are positive. Only decision metrics require a
-    threshold. Stored by reference and validated at evaluation time."""
-
-
-@dataclass
-class AuditorOutcome:
-    """Configuration for the ground truth outcome column.
-
-    Defines the outcome (label) column that predictions are compared against.
-
-    Attributes:
-        name: Column name in the DataFrame containing ground truth labels.
-        mapping: Optional dictionary to convert outcome values to binary (0/1),
-            e.g., {"positive": 1, "negative": 0}. Default None uses values
-            directly. Unmapped values become missing; evaluation rejects them.
-            The dataclass retains mapping by reference; Auditor registration
-            deep-copies it.
-    """
-
-    name: str
-    """Column name in the DataFrame containing ground truth labels."""
-    mapping: Optional[dict[Any, int]] = None
-    """Optional dictionary to convert outcome values to binary (0/1),
-    e.g., {"positive": 1, "negative": 0}. Default None uses values
-    directly. Unmapped values become missing; evaluation rejects them.
-    The dataclass retains mapping by reference; Auditor registration
-    deep-copies it."""
 
 
 @dataclass
