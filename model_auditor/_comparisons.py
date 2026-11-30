@@ -9,8 +9,8 @@ import numpy as np
 import pandas as pd
 
 from model_auditor._evaluation import (
-    metric_scale,
-    metric_value,
+    MetricInfo,
+    describe_metric,
     prepare_feature_levels,
     resample_statistics,
     summarize_resamples,
@@ -92,7 +92,7 @@ def resolve_tests(
         raise ValueError("Hypothesis tests need resamples; set n_bootstraps.")
     if alpha is None or not _real(alpha) or not 0 < alpha < 0.5:
         raise ValueError("alpha is required for a test and must be in (0, 0.5).")
-    by_name = {metric.name: metric for metric in metrics}
+    by_name = {info.name: info for info in map(describe_metric, metrics)}
     if test_metrics is None:
         names = list(by_name)
     else:
@@ -134,7 +134,7 @@ def resolve_tests(
             raise ValueError(
                 f"Metric {name!r} is not interval-eligible and cannot be tested."
             )
-        side = (direction or {}).get(name) or getattr(metric, "direction", None)
+        side = (direction or {}).get(name) or metric.direction
         if test != "equivalence" and side not in {"higher", "lower"}:
             raise ValueError(
                 f"Metric {name!r} has direction {side!r}; a {test} test needs a "
@@ -361,27 +361,24 @@ def evaluate_contrasts(
 
 
 def record_contrast_scale(
-    result: LevelMetric, metric: AuditorMetric, contrast: str
+    result: LevelMetric, metric: MetricInfo, contrast: str
 ) -> None:
     """Record a non-unit scale on difference contrasts; ratios are scale-free."""
-    scale = metric_scale(metric)
-    if contrast == "difference" and scale != 1.0:
-        result.parameters["scale"] = scale
+    if contrast == "difference" and metric.scale != 1.0:
+        result.parameters["scale"] = metric.scale
 
 
 def _paired_contrast(
-    metric: AuditorMetric, contrast: str, pair: tuple[pd.DataFrame, pd.DataFrame]
+    metric: MetricInfo, contrast: str, pair: tuple[pd.DataFrame, pd.DataFrame]
 ) -> float:
     boot, reference = pair
-    return contrast_estimate(
-        metric_value(metric, boot), metric_value(metric, reference), contrast
-    )
+    return contrast_estimate(metric.value(boot), metric.value(reference), contrast)
 
 
 def evaluate_paired_feature(
     paired: pd.DataFrame,
     feature: AuditorFeature,
-    metrics: Sequence[AuditorMetric],
+    metrics: Sequence[MetricInfo],
     tests: Mapping[str, HypothesisSpec],
     contrast: str,
     n_bootstraps: Optional[int],
@@ -438,7 +435,7 @@ def evaluate_paired_feature(
 def _unobserved_paired_level(
     name: str,
     empty: pd.DataFrame,
-    metrics: Sequence[AuditorMetric],
+    metrics: Sequence[MetricInfo],
     tests: Mapping[str, HypothesisSpec],
 ) -> LevelEvaluation:
     level = LevelEvaluation(name, support=support_counts(empty))
@@ -454,7 +451,7 @@ def _unobserved_paired_level(
 
 
 def _group_contrast(
-    metric: AuditorMetric,
+    metric: MetricInfo,
     name: str,
     contrast: str,
     prepared: tuple[pd.DataFrame, pd.Series, pd.DataFrame],
@@ -463,9 +460,7 @@ def _group_contrast(
     left = boot.loc[labels == name]
     if left.empty or right.empty:
         return float("nan")
-    return contrast_estimate(
-        metric_value(metric, left), metric_value(metric, right), contrast
-    )
+    return contrast_estimate(metric.value(left), metric.value(right), contrast)
 
 
 def evaluate_group_contrasts(
@@ -474,7 +469,7 @@ def evaluate_group_contrasts(
     feature: AuditorFeature,
     reference: str,
     total_n: int,
-    metrics: Sequence[AuditorMetric],
+    metrics: Sequence[MetricInfo],
     tests: Mapping[str, HypothesisSpec],
     contrast: str,
     n_bootstraps: Optional[int],
