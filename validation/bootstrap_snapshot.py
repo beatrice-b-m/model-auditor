@@ -5,10 +5,15 @@ for a fixed grid of evaluations. Performance work on the bootstrap loops must
 leave it unchanged. Regenerate it only when results change on purpose:
 
     python -m validation.bootstrap_snapshot
+
+Before regenerating, list the leaves that would change (exit status 1 if any):
+
+    python -m validation.bootstrap_snapshot --diff
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 from dataclasses import fields, is_dataclass, replace
@@ -221,13 +226,69 @@ def build_snapshot() -> dict:
     return out
 
 
-def main() -> None:
-    SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    SNAPSHOT_PATH.write_text(
-        json.dumps(build_snapshot(), indent=0, sort_keys=True) + "\n"
+def _show(value) -> str:
+    """Readable form of an encoded leaf; hex floats are decoded."""
+    if isinstance(value, dict) and set(value) == {"float"}:
+        raw = value["float"]
+        return repr(float.fromhex(raw)) if raw.startswith(("0x", "-0x")) else raw
+    return json.dumps(value, sort_keys=True)
+
+
+def diff_snapshot(expected, actual, path: str = "") -> list[str]:
+    """List every leaf that differs between two encoded snapshots.
+
+    Each line is ``path: expected -> actual``. A missing key shows as
+    ``<missing>``. Floats are shown decoded, so a line names the exact value
+    that moved.
+    """
+    leaf = isinstance(expected, dict) and set(expected) == {"float"}
+    if isinstance(expected, dict) and isinstance(actual, dict) and not leaf:
+        lines = []
+        for key in sorted(expected.keys() | actual.keys()):
+            child = f"{path}/{key}" if path else str(key)
+            if key not in actual:
+                lines.append(f"{child}: {_show(expected[key])} -> <missing>")
+            elif key not in expected:
+                lines.append(f"{child}: <missing> -> {_show(actual[key])}")
+            else:
+                lines.extend(diff_snapshot(expected[key], actual[key], child))
+        return lines
+    if (
+        isinstance(expected, list)
+        and isinstance(actual, list)
+        and len(expected) == len(actual)
+    ):
+        lines = []
+        for index, (old, new) in enumerate(zip(expected, actual)):
+            lines.extend(diff_snapshot(old, new, f"{path}[{index}]"))
+        return lines
+    if expected != actual:
+        return [f"{path}: {_show(expected)} -> {_show(actual)}"]
+    return []
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Regenerate the seeded bootstrap snapshot."
     )
+    parser.add_argument(
+        "--diff",
+        action="store_true",
+        help="print the leaves that differ from the committed snapshot; write nothing",
+    )
+    args = parser.parse_args(argv)
+    # Round-trip through JSON so tuples compare equal to the stored lists.
+    actual = json.loads(json.dumps(build_snapshot()))
+    if args.diff:
+        expected = json.loads(SNAPSHOT_PATH.read_text())
+        lines = diff_snapshot(expected, actual)
+        print("\n".join(lines) if lines else "Snapshot unchanged.")
+        return 1 if lines else 0
+    SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SNAPSHOT_PATH.write_text(json.dumps(actual, indent=0, sort_keys=True) + "\n")
     print(f"Wrote {SNAPSHOT_PATH}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
