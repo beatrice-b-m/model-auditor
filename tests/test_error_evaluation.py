@@ -11,8 +11,8 @@ Coverage:
 - Bootstrap CI bounds are present and satisfy lower <= upper.
 - No CI for levels with NaN baseline, even when bootstraps are requested.
 - Categorical ordering is preserved across all groups.
-- to_dataframe() produces the expected wide cross-group format.
-- to_dataframe() includes OR CI columns populated from LevelMetric.interval.
+- to_wide_dataframe() produces the expected wide cross-group format.
+- to_wide_dataframe() includes OR CI columns populated from LevelMetric.interval.
 - Validation errors: missing data, missing outcome, bad score name, no threshold.
 
 The evaluations below are computed once per module and only read by tests.
@@ -143,12 +143,12 @@ def boot() -> ErrorEvaluation:
 
 @pytest.fixture(scope="module")
 def plain_df(plain) -> pd.DataFrame:
-    return plain.to_dataframe()
+    return plain.to_wide_dataframe()
 
 
 @pytest.fixture(scope="module")
 def boot_df(boot) -> pd.DataFrame:
-    return boot.to_dataframe()
+    return boot.to_wide_dataframe()
 
 
 # ---------------------------------------------------------------------------
@@ -354,7 +354,7 @@ class TestCategoricalOrdering:
 
 
 class TestToDataframe:
-    """ErrorEvaluation.to_dataframe() wide cross-group format contract.
+    """ErrorEvaluation.to_wide_dataframe() wide cross-group format contract.
 
     Dataset used (threshold=0.5, global_total_n=20):
       Female: 4 TP, 1 FP, 1 FN, 2 TN  → 8 rows
@@ -421,7 +421,7 @@ class TestToDataframe:
         )
 
     def test_metric_labels_flag_renames_or_columns(self, plain):
-        df_labels = plain.to_dataframe(metric_labels=True)
+        df_labels = plain.to_wide_dataframe(metric_labels=True)
         for group in GROUP_SECTIONS:
             assert "Odds Ratio" in df_labels[group].columns
             assert "OR 95% CI Lower" in df_labels[group].columns
@@ -433,7 +433,7 @@ class TestToDataframe:
     # -- numeric types ---------------------------------------------------------
 
     def test_all_columns_are_numeric(self, plain_df):
-        """to_dataframe() must return numeric data, never preformatted strings."""
+        """to_wide_dataframe() must return numeric data, never preformatted strings."""
         for col in plain_df.columns:
             non_nan = plain_df[col].dropna()
             if len(non_nan) == 0:
@@ -517,7 +517,7 @@ class TestToDataframe:
 
     def test_empty_groups_dict_returns_empty_dataframe(self):
         empty = ErrorEvaluation(name="x", label="x", threshold=0.5)
-        df = empty.to_dataframe()
+        df = empty.to_wide_dataframe()
         assert isinstance(df, pd.DataFrame)
         assert len(df) == 0
 
@@ -528,7 +528,7 @@ class TestToDataframe:
 
 
 class TestToDataframeWithBootstrap:
-    """CI columns in to_dataframe() are populated when n_bootstraps is set."""
+    """CI columns in to_wide_dataframe() are populated when n_bootstraps is set."""
 
     @pytest.mark.parametrize("group", GROUP_SECTIONS)
     def test_ci_columns(self, boot_df, group):

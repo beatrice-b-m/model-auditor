@@ -338,7 +338,7 @@ def test_error_confidence_labels_follow_configuration():
     result = make_auditor(df).evaluate_errors(
         "s", inference=InferenceConfig(confidence_level=0.9)
     )
-    assert ("FP", "OR 90% CI Lower") in result.to_dataframe(metric_labels=True)
+    assert ("FP", "OR 90% CI Lower") in result.to_wide_dataframe(metric_labels=True)
     styled = result.style_dataframe(metric_labels=True).data
     assert ("FP", "OR 90% CI Lower") not in styled
     assert "(" in styled.loc[("g", "A"), ("FP", "Odds Ratio")]

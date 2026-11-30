@@ -972,18 +972,13 @@ class ErrorEvaluation:
         result.attrs["metadata"] = deepcopy(self.metadata)
         return result
 
-    def to_dataframe(
-        self, n_decimals: int = 3, metric_labels: bool = False
-    ) -> pd.DataFrame:
-        """Convert error evaluation to a wide cross-group analysis DataFrame.
+    def to_wide_dataframe(self, metric_labels: bool = False) -> pd.DataFrame:
+        """Numeric wide table: one row per level, one column section per group.
 
-        Returns a numeric DataFrame suitable for fairness and error auditing without
-        additional reshaping:
+        - Row index: MultiIndex(feature, level), named, using feature labels.
+        - Column index: MultiIndex(section, column), unnamed.
 
-        - Row index: MultiIndex(feature_label, level_name)
-        - Column index: MultiIndex(section, metric)
-
-        Sections and sub-columns:
+        Sections and columns:
           - ("Overall", "N")          : total rows at this level (TP+TN+FP+FN)
           - ("Overall", "% overall")   : Overall N / global_total_n
           - ("Overall", "N_pos")       : positives (TP+FN) at this level
@@ -1000,49 +995,70 @@ class ErrorEvaluation:
             - (GROUP, CI lower), (GROUP, CI upper) : interval bounds, NaN when
                                      absent (for example n_bootstraps=None)
 
+        Percent columns are fractions in [0, 1]. For long-form estimates with
+        interval diagnostics, use to_numeric_dataframe().
+
         Args:
-            n_decimals: Ignored; kept for API compatibility. Output is always numeric.
             metric_labels: If True, use the metric label ("Odds Ratio") and CI
                 labels with the configured confidence level ("OR 95% CI Lower";
                 a custom metric uses its label in place of "OR"). Default False
                 uses "<metric>", "<metric>_ci_lower" and "<metric>_ci_upper",
                 such as "odds_ratio_ci_lower".
 
-
         Returns:
-            Numeric DataFrame with MultiIndex rows and columns, or an empty DataFrame
-            when no groups have been evaluated.
+            New numeric DataFrame, or an empty DataFrame when no groups have
+            been evaluated.
         """
         return _tables.error_table(self, metric_labels)
+
+    def to_dataframe(
+        self, n_decimals: int = 3, metric_labels: bool = False
+    ) -> pd.DataFrame:
+        """Formatted wide table for reading; style_dataframe() shows the same text.
+
+        Has the rows and columns of to_wide_dataframe(), as strings, except
+        that each metric cell folds in its interval and the CI columns are
+        dropped:
+
+        - "1.952 (1.344, 2.753)" when an interval exists
+        - "1.952" when it is absent (for example n_bootstraps=None)
+        - "\u2014" when the estimate is NaN
+
+        Counts get thousands separators, other numbers n_decimals places, and
+        NaN an em dash. Use to_wide_dataframe() for the numbers.
+
+        Args:
+            n_decimals: Decimal places for display; default 3. Estimates are unchanged.
+            metric_labels: Use display labels if True; default False uses stable IDs.
+                Column names are as in to_wide_dataframe().
+
+        Returns:
+            New DataFrame of formatted strings, or an empty DataFrame when no
+            groups have been evaluated.
+        """
+        return _tables.format_error_table(self, n_decimals, metric_labels)
 
     def style_dataframe(
         self,
         n_decimals: int = 3,
         metric_labels: bool = False,
     ) -> Styler:
-        """Convert error evaluation to a styled pandas DataFrame for Jupyter display.
+        """The to_dataframe() table as a neutral pandas Styler for Jupyter display.
 
-        Uses neutral formatting for the error metric in the wide cross-group
-        table.  Several key behaviours differ from the raw numeric output of
-        to_dataframe():
-
-        - Metric cells display the point estimate with inline CI when available:
-            '1.952 (1.344, 2.753)'  — when CI exists
-            '1.952'                 — when CI is absent (n_bootstraps=None)
-            '\u2014'                     — when the estimate is NaN
-        - CI bound columns are omitted from the styled output; they are folded
-          into the metric cell text, making the table narrower and self-contained.
-        - Enrichment has no universal better/worse direction; cells are neutral.
+        Enrichment has no universal better/worse direction, so no cells are
+        colored.
 
         Args:
-            n_decimals: Decimal places used when formatting float cells.
-            metric_labels: Passed through to to_dataframe().
+            n_decimals: Decimal places for display; default 3. Estimates are unchanged.
+            metric_labels: Use display labels if True; default False uses stable IDs.
 
         Returns:
-            A neutrally formatted pandas Styler. Enrichment has no universal
-            performance direction.
+            New pandas Styler. Requires the styling extra (Jinja2).
+
+        Raises:
+            ImportError: The optional styling dependency is unavailable.
         """
-        return _tables.format_error_table(self, n_decimals, metric_labels)
+        return self.to_dataframe(n_decimals, metric_labels).style
 
 
 @dataclass
