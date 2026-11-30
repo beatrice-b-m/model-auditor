@@ -13,7 +13,7 @@ import warnings
 from collections.abc import Mapping as _Mapping
 from collections.abc import Sequence as _Sequence
 from copy import deepcopy
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from graphlib import CycleError, TopologicalSorter
 from importlib.metadata import version
@@ -169,6 +169,35 @@ _CONFUSION_PLAN = _InputPlan(
     names=frozenset({*_BASE_INPUTS, *_CONFUSION_INPUTS}),
     data_columns=(),
 )
+
+
+@dataclass(frozen=True)
+class _Prepared:
+    """One analysis call's validated configuration and private data slice.
+
+    ``data`` holds the slice columns plus ``_pred``, ``_binary_pred`` and
+    ``overall``; metric inputs are applied unless the analysis opted out.
+    ``features`` lists the synthetic ``overall`` feature first.
+    """
+
+    score: AuditorScore
+    threshold: Optional[ThresholdSpec]
+    data: pd.DataFrame
+    features: dict[str, AuditorFeature]
+    config: InferenceConfig
+    plan: _InputPlan
+    n_bootstraps: Optional[int]
+    cohort: Optional[str]
+
+    @property
+    def label(self) -> str:
+        """The score's display label, or its name when unlabelled."""
+        return self.score.label if self.score.label is not None else self.score.name
+
+    def with_inputs(self) -> _Prepared:
+        """Raise any input-plan problem, then apply the plan to a copy."""
+        self.plan.check()
+        return replace(self, data=self.plan.apply(self.data))
 
 
 class Auditor:
@@ -524,15 +553,9 @@ class Auditor:
             error,
         )
 
-    def _metadata(
-        self,
-        score_name: str,
-        threshold: Optional[ThresholdSpec],
-        n_bootstraps: Optional[int],
-        inference: InferenceConfig,
-        cohort: Optional[str],
-    ) -> dict[str, Any]:
-        outcome = self.outcome
+    def _metadata(self, prepared: _Prepared) -> dict[str, Any]:
+        """Provenance shared by every analysis, before per-analysis updates."""
+        threshold, outcome = prepared.threshold, self.outcome
         return {
             "package_version": version("model-auditor"),
             "metrics": [
@@ -544,14 +567,14 @@ class Auditor:
                 }
                 for metric in self.metrics
             ],
-            "score": score_name,
+            "score": prepared.score.name,
             "threshold": asdict(threshold)
             if isinstance(threshold, ConditionalThreshold)
             else threshold,
             "outcome": asdict(outcome) if outcome else None,
-            "cohort": cohort,
-            "n_bootstraps": n_bootstraps,
-            "inference": asdict(inference),
+            "cohort": prepared.cohort,
+            "n_bootstraps": prepared.n_bootstraps,
+            "inference": asdict(prepared.config),
             "interval_scope": "pointwise",
             "estimand": "row_weighted_fixed_binary_predictions",
             "selection_adjusted": False,
@@ -660,42 +683,24 @@ class Auditor:
             raise ValueError(
                 "Please define at least one metric with .set_metrics() first"
             )
-        inference = inference or InferenceConfig()
-        plan = self._input_plan()
-        score, threshold, data_slice, eval_features = self._prepare_evaluation(
-            score_name,
-            threshold,
-            n_bootstraps,
-            inference=inference,
-            require_threshold=plan.needs_decisions,
-            plan=plan,
-        )
-        plan.check()
-        data_slice = plan.apply(data_slice)
-
-        score_eval: ScoreEvaluation = ScoreEvaluation(
-            name=score.name,
-            label=score.label if score.label is not None else score.name,
-        )
-        score_eval.metadata = self._metadata(
-            score_name, threshold, n_bootstraps, inference, cohort
+        prepared = self._prepare(score_name, threshold, n_bootstraps, inference, cohort)
+        score_eval = ScoreEvaluation(
+            name=score_name,
+            label=prepared.label,
+            metadata=self._metadata(prepared),
         )
         with tqdm(
-            eval_features.values(), position=0, leave=True, desc="Features"
+            prepared.features.values(), position=0, leave=True, desc="Features"
         ) as pbar:
             for feature in pbar:
                 pbar.set_postfix({"name": feature.name})
-
-                # e.g. {"f1": {'levelA': 0.2, 'levelB': 0.4}, ... }
-                feature_eval: FeatureEvaluation = evaluate_feature(
-                    metrics=self.metrics,
-                    data=data_slice,
-                    feature=feature,
-                    n_bootstraps=n_bootstraps,
-                    inference=inference,
+                score_eval.features[feature.name] = evaluate_feature(
+                    self.metrics,
+                    prepared.data,
+                    feature,
+                    n_bootstraps,
+                    prepared.config,
                 )
-                score_eval.features[feature.name] = feature_eval
-
         return score_eval
 
     def evaluate_errors(
@@ -762,29 +767,32 @@ class Auditor:
             empty data, missing columns, nonfinite scores, nonbinary/missing truth,
             invalid thresholds or cluster IDs raise ValueError. Undefined metrics are
             NaN, not zero. See InferenceConfig for bootstrap failure diagnostics."""
-        inference = inference or InferenceConfig()
-        score, threshold, data_slice, eval_features = self._prepare_evaluation(
-            score_name, threshold, n_bootstraps, inference=inference
+        prepared = self._prepare(
+            score_name,
+            threshold,
+            n_bootstraps,
+            inference,
+            cohort,
+            decisions="required",
+            apply_inputs=False,
         )
-        data_slice = _CONFUSION_PLAN.apply(data_slice)
-
-        score_label = score.label if score.label is not None else score.name
+        data_slice = _CONFUSION_PLAN.apply(prepared.data)
         error_eval = ErrorEvaluation(
-            name=score.name,
-            label=score_label,
-            threshold=threshold,
-        )
-
-        error_eval.metadata = self._metadata(
-            score_name, threshold, n_bootstraps, inference, cohort
+            name=score_name,
+            label=prepared.label,
+            threshold=prepared.threshold,
+            global_total_n=len(data_slice),
+            metadata=self._metadata(prepared),
         )
         error_eval.metadata["estimand"] = "confusion_membership_enrichment_vs_rest"
-
-        error_eval.global_total_n = len(data_slice)
         metric = error_metric if error_metric is not None else OddsRatio()
         error_eval.metadata["error_metric"] = metric.name
         by_group = evaluate_error_features(
-            data_slice, list(eval_features.values()), metric, n_bootstraps, inference
+            data_slice,
+            list(prepared.features.values()),
+            metric,
+            n_bootstraps,
+            prepared.config,
         )
         for group_col, by_feature in by_group.items():
             error_eval.groups[group_col] = ScoreEvaluation(
@@ -837,13 +845,19 @@ class Auditor:
             classes or failed fits; slope also requires variation and no separation."""
         if isinstance(bins, bool) or not isinstance(bins, int) or bins < 1:
             raise ValueError("bins must be a positive integer.")
-        config = inference or InferenceConfig()
-        _, threshold, data, features = self._prepare_evaluation(
-            score_name, None, n_bootstraps, inference=config, require_threshold=False
+        prepared = self._prepare(
+            score_name,
+            None,
+            n_bootstraps,
+            inference,
+            cohort,
+            decisions="optional",
+            apply_inputs=False,
         )
+        config, data, features = prepared.config, prepared.data, prepared.features
         validate_probabilities(data)
         summary = ScoreEvaluation(score_name, score_name)
-        metadata = self._metadata(score_name, threshold, n_bootstraps, config, cohort)
+        metadata = self._metadata(prepared)
         metadata.update(
             binning="equal_width_fixed",
             bins=bins,
@@ -913,9 +927,9 @@ class Auditor:
         Raises:
             ValueError: Invalid thresholds, probabilities, data, truth or registrations.
                 Any configured score threshold is also validated."""
-        _, _, data, _ = self._prepare_evaluation(
-            score_name, None, None, require_threshold=False
-        )
+        data = self._prepare(
+            score_name, None, None, decisions="optional", apply_inputs=False
+        ).data
         probabilities = validate_probabilities(data)
         values = np.asarray(thresholds, dtype=float)
         if (
@@ -1082,26 +1096,20 @@ class Auditor:
             alpha=alpha,
             direction=direction,
         )
-        config = inference or InferenceConfig()
-        plan = self._input_plan()
-        _, threshold, left, features = self._prepare_evaluation(
-            score_name,
-            threshold,
-            n_bootstraps,
-            inference=config,
-            require_threshold=plan.needs_decisions,
-            plan=plan,
+        prepared = self._prepare(
+            score_name, threshold, n_bootstraps, inference, cohort, apply_inputs=False
         )
-        _, reference_threshold, right, _ = self._prepare_evaluation(
+        reference = self._prepare(
             reference_score,
             reference_threshold,
             n_bootstraps,
-            inference=config,
-            require_threshold=plan.needs_decisions,
-            plan=plan,
+            inference,
+            plan=prepared.plan,
+            apply_inputs=False,
         )
-        plan.check()
-        left, right = plan.apply(left), plan.apply(right)
+        prepared, reference = prepared.with_inputs(), reference.with_inputs()
+        config, plan, features = prepared.config, prepared.plan, prepared.features
+        left, right = prepared.data, reference.data
         # Positional pairing remains valid even with duplicate DataFrame indices.
         left = left.reset_index(drop=True)
         right = right.reset_index(drop=True)
@@ -1113,14 +1121,12 @@ class Auditor:
         paired["__reference_score"] = right["_pred"]
         paired["__reference_binary"] = right["_binary_pred"]
         result = ScoreEvaluation(score_name, f"{score_name} vs {reference_score}")
-        result.metadata = self._metadata(
-            score_name, threshold, n_bootstraps, config, cohort
-        )
+        result.metadata = self._metadata(prepared)
         result.metadata.update(
             reference_score=reference_score,
-            reference_threshold=asdict(reference_threshold)
-            if isinstance(reference_threshold, ConditionalThreshold)
-            else reference_threshold,
+            reference_threshold=asdict(reference.threshold)
+            if isinstance(reference.threshold, ConditionalThreshold)
+            else reference.threshold,
             contrast=contrast,
             estimand="paired_model_contrast",
         )
@@ -1302,28 +1308,19 @@ class Auditor:
             alpha=alpha,
             direction=direction,
         )
-        config = inference or InferenceConfig()
-        plan = self._input_plan()
-        _, threshold, data, features = self._prepare_evaluation(
-            score_name,
-            threshold,
-            n_bootstraps,
-            inference=config,
-            require_threshold=plan.needs_decisions,
-            plan=plan,
+        prepared = self._prepare(
+            score_name, threshold, n_bootstraps, inference, cohort, apply_inputs=False
         )
         if feature not in self.features:
             raise ValueError("Register the comparison feature first.")
-        plan.check()
-        data = plan.apply(data)
+        prepared = prepared.with_inputs()
+        config, data = prepared.config, prepared.data
         full_n = len(data)
         data, categories = prepare_feature_levels(data, feature, config.missing)
         if reference not in set(data[feature].astype(str)):
             raise ValueError("Reference must be an observed feature level.")
         result = ScoreEvaluation(score_name, f"{feature} vs {reference}")
-        result.metadata = self._metadata(
-            score_name, threshold, n_bootstraps, config, cohort
-        )
+        result.metadata = self._metadata(prepared)
         result.metadata.update(
             reference_level=reference,
             contrast=contrast,
@@ -1335,7 +1332,7 @@ class Auditor:
             )
         fe = FeatureEvaluation(
             feature,
-            features[feature].label or feature,
+            prepared.features[feature].label or feature,
             excluded_n=full_n - len(data),
             total_n=full_n,
         )
@@ -1629,9 +1626,9 @@ class Auditor:
 
         # Keep KeyError behaviour for unknown score names in the Youden optimizer.
         score: AuditorScore = self.scores[score_name]
-        _, _, data, _ = self._prepare_evaluation(
-            score_name, None, None, require_threshold=False
-        )
+        data = self._prepare(
+            score_name, None, None, decisions="optional", apply_inputs=False
+        ).data
         if data["_truth"].nunique() != 2:
             raise ValueError("Threshold optimization requires both outcome classes.")
         score_list = data["_pred"].to_numpy(dtype=float)
@@ -1644,22 +1641,31 @@ class Auditor:
         )
         return score, fpr, tpr, thresholds
 
-    def _prepare_evaluation(
+    def _prepare(
         self,
         score_name: str,
         threshold: Optional[ThresholdSpec],
         n_bootstraps: Optional[int],
-        *,
         inference: Optional[InferenceConfig] = None,
-        require_threshold: bool = True,
+        cohort: Optional[str] = None,
+        *,
+        decisions: Literal["auto", "required", "optional"] = "auto",
+        apply_inputs: bool = True,
         plan: Optional[_InputPlan] = None,
-    ) -> tuple[
-        AuditorScore, Optional[ThresholdSpec], pd.DataFrame, dict[str, AuditorFeature]
-    ]:
-        """Validate evaluation inputs and prepare a private slice for either analysis.
+    ) -> _Prepared:
+        """Validate one analysis call and build its private slice.
 
-        The slice holds features, truth, any conditional-threshold feature,
-        cluster column and the plain data columns the metric inputs need.
+        Validation order is fixed because tests match on messages: bootstrap
+        count, data, outcome, score registration, unique columns, threshold,
+        cluster column, required columns, empty data, truth, score values and
+        cluster IDs, then input-plan problems when inputs are applied.
+
+        Args:
+            decisions: "auto" resolves a threshold when an input needs binary
+                predictions, "required" always, "optional" only when one is
+                supplied or registered.
+            apply_inputs: Apply the metric input plan to the slice.
+            plan: An input plan already resolved in this call.
         """
         validate_n_bootstraps(n_bootstraps)
         if self.data is None:
@@ -1675,6 +1681,11 @@ class Auditor:
             )
         if not self.data.columns.is_unique:
             raise ValueError("Evaluation data must have unique column names.")
+        config = inference or InferenceConfig()
+        plan = plan or self._input_plan()
+        require_threshold = decisions == "required" or (
+            decisions == "auto" and plan.needs_decisions
+        )
         score = self.scores[score_name]
         if require_threshold or threshold is not None or score.threshold is not None:
             threshold = resolve_threshold(score, threshold)
@@ -1684,10 +1695,9 @@ class Auditor:
             and threshold.feature not in columns
         ):
             columns.append(threshold.feature)
-        plan = plan or self._input_plan()
         input_names, input_columns = plan.names, plan.data_columns
-        if inference is not None and inference.cluster is not None:
-            if inference.cluster in {
+        if config.cluster is not None:
+            if config.cluster in {
                 *_RESERVED_FEATURE_NAMES,
                 *(input_names - set(input_columns)),
                 *self._registered_inputs,
@@ -1695,8 +1705,8 @@ class Auditor:
                 raise ValueError(
                     "Cluster column cannot be a reserved evaluation column."
                 )
-            if inference.cluster not in columns:
-                columns.append(inference.cluster)
+            if config.cluster not in columns:
+                columns.append(config.cluster)
         for name in input_columns:
             if name not in columns:
                 columns.append(name)
@@ -1725,15 +1735,20 @@ class Auditor:
             if threshold is not None
             else np.nan
         )
-        if (
-            inference is not None
-            and inference.cluster is not None
-            and data[inference.cluster].isna().any()
-        ):
+        if config.cluster is not None and data[config.cluster].isna().any():
             raise ValueError("Cluster IDs must have no missing values.")
         data["overall"] = "Overall"
-        features = {
-            "overall": AuditorFeature(name="overall", label="Overall"),
-            **self.features,
-        }
-        return score, threshold, data, features
+        prepared = _Prepared(
+            score=score,
+            threshold=threshold,
+            data=data,
+            features={
+                "overall": AuditorFeature(name="overall", label="Overall"),
+                **self.features,
+            },
+            config=config,
+            plan=plan,
+            n_bootstraps=n_bootstraps,
+            cohort=cohort,
+        )
+        return prepared.with_inputs() if apply_inputs else prepared
