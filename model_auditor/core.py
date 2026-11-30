@@ -14,7 +14,6 @@ from collections.abc import Mapping as _Mapping
 from collections.abc import Sequence as _Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
-from functools import partial
 from graphlib import CycleError, TopologicalSorter
 from importlib.metadata import version
 from types import MappingProxyType
@@ -27,12 +26,11 @@ from sklearn.metrics import roc_curve
 from tqdm.auto import tqdm
 
 from model_auditor._comparisons import (
-    ContrastSpec,
-    contrast_estimate,
-    evaluate_contrasts,
+    HypothesisSpec,
+    evaluate_group_contrasts,
+    evaluate_paired_feature,
     hypothesis_metadata,
     resolve_tests,
-    run_hypothesis,
 )
 from model_auditor._evaluation import (
     evaluate_error_features,
@@ -40,9 +38,7 @@ from model_auditor._evaluation import (
     evaluate_level,
     metric_parameters,
     metric_scale,
-    metric_value,
     prepare_feature_levels,
-    support_counts,
     validate_n_bootstraps,
 )
 from model_auditor._thresholds import (
@@ -73,10 +69,7 @@ from model_auditor.schemas import (
     CalibrationEvaluation,
     ConditionalThreshold,
     ErrorEvaluation,
-    FeatureEvaluation,
     InferenceConfig,
-    LevelEvaluation,
-    LevelMetric,
     ScoreEvaluation,
     ThresholdSpec,
 )
@@ -105,15 +98,6 @@ def _input_dependencies(metric: AuditorMetric) -> list[str]:
     if columns is not None:
         names.extend(columns)
     return names
-
-
-def _record_contrast_scale(
-    result: LevelMetric, metric: AuditorMetric, contrast: str
-) -> None:
-    """Record a non-unit scale on difference contrasts; ratios are scale-free."""
-    scale = metric_scale(metric)
-    if contrast == "difference" and scale != 1.0:
-        result.parameters["scale"] = scale
 
 
 def _cycle_message(error: CycleError) -> str:
@@ -1081,126 +1065,65 @@ class Auditor:
             ...     "sensitivity"
             ... ].hypothesis.decision
             'reject_null'"""
-        if contrast not in {"difference", "ratio"} or not self.metrics:
-            raise ValueError("Choose difference or ratio and configure metrics first.")
-        validate_n_bootstraps(n_bootstraps)
-        tests = resolve_tests(
-            self.metrics,
+        tests = self._comparison_setup(
             contrast,
             n_bootstraps,
-            test=test,
-            test_metrics=test_metrics,
-            margin=margin,
-            boundary=boundary,
-            alpha=alpha,
-            direction=direction,
+            test,
+            test_metrics,
+            margin,
+            boundary,
+            alpha,
+            direction,
         )
         prepared = self._prepare(
             score_name, threshold, n_bootstraps, inference, cohort, apply_inputs=False
         )
-        reference = self._prepare(
-            reference_score,
-            reference_threshold,
-            n_bootstraps,
-            inference,
-            plan=prepared.plan,
-            apply_inputs=False,
+        reference_threshold, reference_pred, reference_binary = (
+            self._reference_predictions(
+                reference_score, reference_threshold, prepared.plan.needs_decisions
+            )
         )
-        prepared, reference = prepared.with_inputs(), reference.with_inputs()
-        config, plan, features = prepared.config, prepared.plan, prepared.features
-        left, right = prepared.data, reference.data
+        prepared = prepared.with_inputs()
         # Positional pairing remains valid even with duplicate DataFrame indices.
-        left = left.reset_index(drop=True)
-        right = right.reset_index(drop=True)
-        paired = left.copy()
+        paired = prepared.data.reset_index(drop=True)
         if {"__reference_score", "__reference_binary"} & set(paired.columns):
             raise ValueError(
                 "Comparison input columns conflict with reserved reference columns."
             )
-        paired["__reference_score"] = right["_pred"]
-        paired["__reference_binary"] = right["_binary_pred"]
-        result = ScoreEvaluation(score_name, f"{score_name} vs {reference_score}")
-        result.metadata = self._metadata(prepared)
-        result.metadata.update(
+        paired["__reference_score"] = reference_pred
+        paired["__reference_binary"] = reference_binary
+        result = self._comparison_result(
+            prepared,
+            f"{score_name} vs {reference_score}",
+            tests,
+            margin,
+            boundary,
             reference_score=reference_score,
-            reference_threshold=asdict(reference.threshold)
-            if isinstance(reference.threshold, ConditionalThreshold)
-            else reference.threshold,
+            reference_threshold=asdict(reference_threshold)
+            if isinstance(reference_threshold, ConditionalThreshold)
+            else reference_threshold,
             contrast=contrast,
             estimand="paired_model_contrast",
         )
-        if tests:
-            result.metadata["hypothesis_test"] = hypothesis_metadata(
-                tests, margin, boundary
-            )
+        plan = prepared.plan
 
-        def prepare_pair(boot):
+        def prepare_pair(boot: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
             reference = boot.copy()
             reference["_pred"] = boot["__reference_score"]
             reference["_binary_pred"] = boot["__reference_binary"]
             return boot, plan.apply(reference)
 
-        def paired_contrast(metric, pair):
-            boot, reference = pair
-            return contrast_estimate(
-                metric_value(metric, boot), metric_value(metric, reference), contrast
+        for feature in prepared.features.values():
+            result.features[feature.name] = evaluate_paired_feature(
+                paired,
+                feature,
+                self.metrics,
+                tests,
+                contrast,
+                n_bootstraps,
+                prepared.config,
+                prepare_pair,
             )
-
-        for feature in features.values():
-            data, categories = prepare_feature_levels(
-                paired, feature.name, config.missing
-            )
-            fe = FeatureEvaluation(
-                feature.name,
-                feature.label or feature.name,
-                excluded_n=len(paired) - len(data),
-                total_n=len(paired),
-            )
-            for name, group in data.groupby(feature.name, observed=True):
-                level = LevelEvaluation(str(name), support=support_counts(group))
-                identical = group["_pred"].equals(group["__reference_score"]) and group[
-                    "_binary_pred"
-                ].equals(group["__reference_binary"])
-                level.metrics.update(
-                    evaluate_contrasts(
-                        group,
-                        prepare_pair,
-                        {
-                            metric.name: ContrastSpec(
-                                metric.name,
-                                metric.label,
-                                partial(paired_contrast, metric),
-                                metric.ci_eligible,
-                                tests.get(metric.name),
-                            )
-                            for metric in self.metrics
-                        },
-                        n_bootstraps,
-                        config,
-                        identical=identical,
-                    )
-                )
-                for metric in self.metrics:
-                    _record_contrast_scale(level.metrics[metric.name], metric, contrast)
-                fe.levels[str(name)] = level
-            if categories is not None:
-                for name in categories:
-                    if name not in fe.levels:
-                        level = LevelEvaluation(
-                            name, support=support_counts(data.iloc[:0])
-                        )
-                        for metric in self.metrics:
-                            level.update(metric.name, metric.label, float("nan"))
-                            level.metrics[metric.name].status = "undefined"
-                            if metric.name in tests:
-                                hypothesis = run_hypothesis(
-                                    level.metrics[metric.name], tests[metric.name], None
-                                )
-                                hypothesis.decision_status = "undefined_estimate"
-                                level.metrics[metric.name].hypothesis = hypothesis
-                        fe.levels[name] = level
-                fe.levels = {name: fe.levels[name] for name in categories}
-            result.features[feature.name] = fe
         return result
 
     def compare_groups(
@@ -1242,70 +1165,34 @@ class Auditor:
             inference: Optional InferenceConfig; None uses defaults. Shared resamples
                 preserve pairing/overlap. Missing features follow this configuration.
             cohort: Optional cohort identifier in provenance; default None.
-            test: None (default) runs no test and leaves outputs unchanged.
-                "noninferiority", "superiority" or "equivalence" (TOST) tests each
-                selected metric's contrast with the same shared resamples as its
-                interval; requires n_bootstraps and alpha.
-            test_metrics: Metric names to test; None (default) tests every
-                configured metric, so each must be interval-eligible and have a
-                higher/lower direction (equivalence accepts any direction).
-            margin: Positive margin on the reported contrast scale (after any
-                metric scale), or a {metric: margin} mapping. Non-inferiority
-                boundary is -margin/+margin for a difference and 1 - margin/
-                1 + margin for a ratio, by direction; equivalence uses both sides.
-                Required for non-inferiority/equivalence unless boundary is given;
-                not allowed for superiority. No default is suggested.
-            boundary: Explicit null boundary instead of margin (for example 0.9
-                for a ratio): a number for non-inferiority, a (lower, upper) pair
-                for equivalence, or a {metric: boundary} mapping. It must lie on
-                the unfavourable side of no difference (0 or 1).
-            alpha: One-sided significance level in (0, 0.5), required with test.
-                Each bound has level 1 - alpha; there is no default.
-            direction: {metric: "higher" | "lower"} overrides of the metric's
-                own direction, for example for a custom metric or a count.
+            test: Hypothesis test, as in compare_scores(); None (default) runs none.
+            test_metrics: Metric names to test, as in compare_scores().
+            margin: Margin on the contrast scale, as in compare_scores().
+            boundary: Explicit null boundary, as in compare_scores().
+            alpha: One-sided significance level, as in compare_scores().
+            direction: Per-metric direction overrides, as in compare_scores().
 
         Returns:
-            New ScoreEvaluation with original-sample metric contrasts and interval
-            diagnostics. No input data or registrations are changed. With test,
-            each tested LevelMetric has a HypothesisTestResult in hypothesis,
-            exports add test columns, and metadata["hypothesis_test"] records the
-            test, alpha, margin, boundary override, and each metric's direction and
-            null boundary.
+            New ScoreEvaluation holding only the requested feature, with the
+            same contrast, test and metadata layout as compare_scores().
 
         Raises:
-            ValueError: Invalid contrast, no metrics, invalid data/truth/scores,
-                thresholds, bootstrap count or inference inputs; invalid test
-                arguments, including a tested metric without a higher/lower
-                direction, a non-interval-eligible tested metric, a missing or
-                nonpositive margin, a boundary on the wrong side, or test
-                arguments without test.
+            ValueError: As in compare_scores(); also an unregistered feature or
+                a reference that is not an observed level.
 
         Notes:
-            Intervals and tests are pointwise, without selection or multiplicity
-            correction. They condition on supplied predictions; evaluate on
-            independent data. A test rejects H0 when its one-sided percentile
-            bound lies strictly on the favourable side of the boundary; the
-            p-value is an approximate resampling value that can disagree with the
-            bound near the boundary for small n_bootstraps. If the interval
-            would be unusable (undefined estimate, insufficient clusters or
-            resamples, too many invalid or degenerate draws), the decision is
-            "undefined" with that reason in decision_status. For a fixed sequence,
-            test non-inferiority, then superiority only if the first rejects.
-            Only the requested feature is returned. FPR/FNR contrasts compare
-            class-conditional rates, without implying causal fairness."""
-        if contrast not in {"difference", "ratio"} or not self.metrics:
-            raise ValueError("Choose difference or ratio and configure metrics first.")
-        validate_n_bootstraps(n_bootstraps)
-        tests = resolve_tests(
-            self.metrics,
+            Intervals, tests and their limits are as in compare_scores(). FPR/FNR
+            contrasts compare class-conditional rates, without implying causal
+            fairness."""
+        tests = self._comparison_setup(
             contrast,
             n_bootstraps,
-            test=test,
-            test_metrics=test_metrics,
-            margin=margin,
-            boundary=boundary,
-            alpha=alpha,
-            direction=direction,
+            test,
+            test_metrics,
+            margin,
+            boundary,
+            alpha,
+            direction,
         )
         prepared = self._prepare(
             score_name, threshold, n_bootstraps, inference, cohort, apply_inputs=False
@@ -1313,77 +1200,33 @@ class Auditor:
         if feature not in self.features:
             raise ValueError("Register the comparison feature first.")
         prepared = prepared.with_inputs()
-        config, data = prepared.config, prepared.data
-        full_n = len(data)
-        data, categories = prepare_feature_levels(data, feature, config.missing)
+        data, categories = prepare_feature_levels(
+            prepared.data, feature, prepared.config.missing
+        )
         if reference not in set(data[feature].astype(str)):
             raise ValueError("Reference must be an observed feature level.")
-        result = ScoreEvaluation(score_name, f"{feature} vs {reference}")
-        result.metadata = self._metadata(prepared)
-        result.metadata.update(
+        result = self._comparison_result(
+            prepared,
+            f"{feature} vs {reference}",
+            tests,
+            margin,
+            boundary,
             reference_level=reference,
             contrast=contrast,
             estimand="subgroup_metric_contrast",
         )
-        if tests:
-            result.metadata["hypothesis_test"] = hypothesis_metadata(
-                tests, margin, boundary
-            )
-        fe = FeatureEvaluation(
-            feature,
-            prepared.features[feature].label or feature,
-            excluded_n=full_n - len(data),
-            total_n=full_n,
-        )
-        names = (
-            categories
-            if categories is not None
-            else sorted(data[feature].astype(str).unique())
-        )
-
-        def prepare_labels(boot):
-            labels = boot[feature].astype(str)
-            return boot, labels, boot.loc[labels == reference]
-
-        def group_contrast(metric, name, prepared):
-            boot, labels, right = prepared
-            left = boot.loc[labels == name]
-            if left.empty or right.empty:
-                return float("nan")
-            return contrast_estimate(
-                metric_value(metric, left), metric_value(metric, right), contrast
-            )
-
-        # Every level contrasts against the same reference rows, so all levels and
-        # metrics share one set of whole-dataset resamples.
-        levels = [name for name in names if name != reference]
-        contrasts = evaluate_contrasts(
+        result.features[feature] = evaluate_group_contrasts(
             data,
-            prepare_labels,
-            {
-                (name, metric.name): ContrastSpec(
-                    metric.name,
-                    metric.label,
-                    partial(group_contrast, metric, name),
-                    metric.ci_eligible,
-                    tests.get(metric.name),
-                )
-                for name in levels
-                for metric in self.metrics
-            },
+            categories,
+            self.features[feature],
+            reference,
+            len(prepared.data),
+            self.metrics,
+            tests,
+            contrast,
             n_bootstraps,
-            config,
+            prepared.config,
         )
-        for name in levels:
-            level = LevelEvaluation(
-                name,
-                support=support_counts(data.loc[data[feature].astype(str) == name]),
-            )
-            for metric in self.metrics:
-                level.metrics[metric.name] = contrasts[name, metric.name]
-                _record_contrast_scale(level.metrics[metric.name], metric, contrast)
-            fe.levels[name] = level
-        result.features[feature] = fe
         return result
 
     def optimize_score_threshold(self, score_name: str) -> float:
@@ -1591,6 +1434,112 @@ class Auditor:
             self, score_name, feature_names, bins, density, split_classes
         )
 
+    def _comparison_setup(
+        self,
+        contrast: str,
+        n_bootstraps: Optional[int],
+        test: Optional[str],
+        test_metrics: Optional[list[str]],
+        margin: Any,
+        boundary: Any,
+        alpha: Optional[float],
+        direction: Optional[_Mapping[str, str]],
+    ) -> dict[str, HypothesisSpec]:
+        """Check the contrast and metrics, then validate the test arguments."""
+        if contrast not in {"difference", "ratio"} or not self.metrics:
+            raise ValueError("Choose difference or ratio and configure metrics first.")
+        validate_n_bootstraps(n_bootstraps)
+        return resolve_tests(
+            self.metrics,
+            contrast,
+            n_bootstraps,
+            test=test,
+            test_metrics=test_metrics,
+            margin=margin,
+            boundary=boundary,
+            alpha=alpha,
+            direction=direction,
+        )
+
+    def _comparison_result(
+        self,
+        prepared: _Prepared,
+        label: str,
+        tests: _Mapping[str, HypothesisSpec],
+        margin: Any,
+        boundary: Any,
+        **metadata: Any,
+    ) -> ScoreEvaluation:
+        """Empty comparison result carrying shared and comparison provenance."""
+        result = ScoreEvaluation(prepared.score.name, label)
+        result.metadata = self._metadata(prepared)
+        result.metadata.update(metadata)
+        if tests:
+            result.metadata["hypothesis_test"] = hypothesis_metadata(
+                tests, margin, boundary
+            )
+        return result
+
+    def _reference_predictions(
+        self,
+        score_name: str,
+        threshold: Optional[ThresholdSpec],
+        require_threshold: bool,
+    ) -> tuple[Optional[ThresholdSpec], pd.Series, pd.Series | float]:
+        """Validate a comparison's reference score after the main call is prepared.
+
+        Checks run in _prepare()'s order for the parts that can differ from the
+        main score: registration, threshold, columns and score values. Returns
+        the resolved threshold and positional predictions and decisions.
+        """
+        assert self.data is not None
+        score = self._registered_score(score_name)
+        threshold = self._resolved_threshold(score, threshold, require_threshold)
+        extra = (
+            [threshold.feature] if isinstance(threshold, ConditionalThreshold) else []
+        )
+        missing = [name for name in [*extra, score.name] if name not in self.data]
+        if missing:
+            raise ValueError(f"Evaluation columns not found in data: {missing!r}")
+        scores = self._checked_scores(score)
+        decisions = (
+            binarize(scores, build_threshold_series(self.data, threshold))
+            if threshold is not None
+            else np.nan
+        )
+        if isinstance(decisions, pd.Series):
+            decisions = decisions.reset_index(drop=True)
+        return threshold, scores.reset_index(drop=True), decisions
+
+    def _registered_score(self, score_name: str) -> AuditorScore:
+        if score_name not in self.scores:
+            available = ", ".join(self.scores) or "(none)"
+            raise ValueError(
+                f"Score '{score_name}' not found. Available scores: {available}"
+            )
+        return self.scores[score_name]
+
+    @staticmethod
+    def _resolved_threshold(
+        score: AuditorScore, threshold: Optional[ThresholdSpec], required: bool
+    ) -> Optional[ThresholdSpec]:
+        if required or threshold is not None or score.threshold is not None:
+            return resolve_threshold(score, threshold)
+        return threshold
+
+    def _checked_scores(self, score: AuditorScore) -> pd.Series:
+        assert self.data is not None
+        scores = self.data[score.name]
+        if (
+            not pd.api.types.is_numeric_dtype(scores)
+            or not np.isfinite(scores).all()
+            or scores.isna().any()
+        ):
+            raise ValueError(
+                f"Score '{score.name}' must contain finite numeric values with no missing values."
+            )
+        return scores
+
     def _prepare_score_roc_curve(
         self,
         score_name: str,
@@ -1673,11 +1622,7 @@ class Auditor:
             raise ValueError(
                 "Please define an outcome variable with .add_outcome() first"
             )
-        if score_name not in self.scores:
-            available = ", ".join(self.scores) or "(none)"
-            raise ValueError(
-                f"Score '{score_name}' not found. Available scores: {available}"
-            )
+        score = self._registered_score(score_name)
         if not self.data.columns.is_unique:
             raise ValueError("Evaluation data must have unique column names.")
         config = inference or InferenceConfig()
@@ -1685,9 +1630,7 @@ class Auditor:
         require_threshold = decisions == "required" or (
             decisions == "auto" and plan.needs_decisions
         )
-        score = self.scores[score_name]
-        if require_threshold or threshold is not None or score.threshold is not None:
-            threshold = resolve_threshold(score, threshold)
+        threshold = self._resolved_threshold(score, threshold, require_threshold)
         columns = [*self.features, "_truth"]
         if (
             isinstance(threshold, ConditionalThreshold)
@@ -1718,15 +1661,7 @@ class Auditor:
             raise ValueError(
                 "Outcome values must be binary (0 or 1) with no missing values; check the outcome mapping."
             )
-        scores = self.data[score.name]
-        if (
-            not pd.api.types.is_numeric_dtype(scores)
-            or not np.isfinite(scores).all()
-            or scores.isna().any()
-        ):
-            raise ValueError(
-                f"Score '{score.name}' must contain finite numeric values with no missing values."
-            )
+        scores = self._checked_scores(score)
         data = self.data.loc[:, columns].copy()
         data["_pred"] = scores
         data["_binary_pred"] = (

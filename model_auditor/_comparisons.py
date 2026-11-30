@@ -2,14 +2,29 @@
 
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
 
-from model_auditor._evaluation import resample_statistics, summarize_resamples
+from model_auditor._evaluation import (
+    metric_scale,
+    metric_value,
+    prepare_feature_levels,
+    resample_statistics,
+    summarize_resamples,
+    support_counts,
+)
 from model_auditor.metrics import AuditorMetric
-from model_auditor.schemas import HypothesisTestResult, InferenceConfig, LevelMetric
+from model_auditor.schemas import (
+    AuditorFeature,
+    FeatureEvaluation,
+    HypothesisTestResult,
+    InferenceConfig,
+    LevelEvaluation,
+    LevelMetric,
+)
 
 TESTS = ("noninferiority", "superiority", "equivalence")
 _USABLE = {"ok", "conditional_on_valid_resamples"}
@@ -343,3 +358,178 @@ def evaluate_contrasts(
                 results[key], spec.test, samples.get(key)
             )
     return results
+
+
+def record_contrast_scale(
+    result: LevelMetric, metric: AuditorMetric, contrast: str
+) -> None:
+    """Record a non-unit scale on difference contrasts; ratios are scale-free."""
+    scale = metric_scale(metric)
+    if contrast == "difference" and scale != 1.0:
+        result.parameters["scale"] = scale
+
+
+def _paired_contrast(
+    metric: AuditorMetric, contrast: str, pair: tuple[pd.DataFrame, pd.DataFrame]
+) -> float:
+    boot, reference = pair
+    return contrast_estimate(
+        metric_value(metric, boot), metric_value(metric, reference), contrast
+    )
+
+
+def evaluate_paired_feature(
+    paired: pd.DataFrame,
+    feature: AuditorFeature,
+    metrics: Sequence[AuditorMetric],
+    tests: Mapping[str, HypothesisSpec],
+    contrast: str,
+    n_bootstraps: Optional[int],
+    config: InferenceConfig,
+    prepare: Callable[[pd.DataFrame], tuple[pd.DataFrame, pd.DataFrame]],
+) -> FeatureEvaluation:
+    """Paired model contrasts for every level of one feature.
+
+    Implements the level loop of ``Auditor.compare_scores``. ``paired`` holds
+    the scored rows plus ``__reference_score`` and ``__reference_binary``;
+    ``prepare`` turns a frame into the (score, reference) pair the metrics
+    read. Declared categories with no rows get undefined placeholders.
+    """
+    data, categories = prepare_feature_levels(paired, feature.name, config.missing)
+    result = FeatureEvaluation(
+        feature.name,
+        feature.label or feature.name,
+        excluded_n=len(paired) - len(data),
+        total_n=len(paired),
+    )
+    specs = {
+        metric.name: ContrastSpec(
+            metric.name,
+            metric.label,
+            partial(_paired_contrast, metric, contrast),
+            metric.ci_eligible,
+            tests.get(metric.name),
+        )
+        for metric in metrics
+    }
+    for name, group in data.groupby(feature.name, observed=True):
+        level = LevelEvaluation(str(name), support=support_counts(group))
+        identical = group["_pred"].equals(group["__reference_score"]) and group[
+            "_binary_pred"
+        ].equals(group["__reference_binary"])
+        level.metrics.update(
+            evaluate_contrasts(
+                group, prepare, specs, n_bootstraps, config, identical=identical
+            )
+        )
+        for metric in metrics:
+            record_contrast_scale(level.metrics[metric.name], metric, contrast)
+        result.levels[str(name)] = level
+    if categories is not None:
+        for name in categories:
+            if name not in result.levels:
+                result.levels[name] = _unobserved_paired_level(
+                    name, data.iloc[:0], metrics, tests
+                )
+        result.levels = {name: result.levels[name] for name in categories}
+    return result
+
+
+def _unobserved_paired_level(
+    name: str,
+    empty: pd.DataFrame,
+    metrics: Sequence[AuditorMetric],
+    tests: Mapping[str, HypothesisSpec],
+) -> LevelEvaluation:
+    level = LevelEvaluation(name, support=support_counts(empty))
+    for metric in metrics:
+        level.update(metric.name, metric.label, float("nan"))
+        result = level.metrics[metric.name]
+        result.status = "undefined"
+        if metric.name in tests:
+            hypothesis = run_hypothesis(result, tests[metric.name], None)
+            hypothesis.decision_status = "undefined_estimate"
+            result.hypothesis = hypothesis
+    return level
+
+
+def _group_contrast(
+    metric: AuditorMetric,
+    name: str,
+    contrast: str,
+    prepared: tuple[pd.DataFrame, pd.Series, pd.DataFrame],
+) -> float:
+    boot, labels, right = prepared
+    left = boot.loc[labels == name]
+    if left.empty or right.empty:
+        return float("nan")
+    return contrast_estimate(
+        metric_value(metric, left), metric_value(metric, right), contrast
+    )
+
+
+def evaluate_group_contrasts(
+    data: pd.DataFrame,
+    categories: Optional[list[str]],
+    feature: AuditorFeature,
+    reference: str,
+    total_n: int,
+    metrics: Sequence[AuditorMetric],
+    tests: Mapping[str, HypothesisSpec],
+    contrast: str,
+    n_bootstraps: Optional[int],
+    config: InferenceConfig,
+) -> FeatureEvaluation:
+    """Contrasts of every level against an observed reference level.
+
+    Implements ``Auditor.compare_groups``. ``data`` and ``categories`` come
+    from ``prepare_feature_levels``; ``total_n`` counts rows before the
+    missing-value policy. Every level contrasts against the same reference
+    rows, so all levels and metrics share one set of whole-dataset resamples.
+    """
+    name_of = feature.name
+    names = (
+        categories
+        if categories is not None
+        else sorted(data[name_of].astype(str).unique())
+    )
+
+    def prepare_labels(
+        boot: pd.DataFrame,
+    ) -> tuple[pd.DataFrame, pd.Series, pd.DataFrame]:
+        labels = boot[name_of].astype(str)
+        return boot, labels, boot.loc[labels == reference]
+
+    levels = [name for name in names if name != reference]
+    contrasts = evaluate_contrasts(
+        data,
+        prepare_labels,
+        {
+            (name, metric.name): ContrastSpec(
+                metric.name,
+                metric.label,
+                partial(_group_contrast, metric, name, contrast),
+                metric.ci_eligible,
+                tests.get(metric.name),
+            )
+            for name in levels
+            for metric in metrics
+        },
+        n_bootstraps,
+        config,
+    )
+    result = FeatureEvaluation(
+        name_of,
+        feature.label or name_of,
+        excluded_n=total_n - len(data),
+        total_n=total_n,
+    )
+    for name in levels:
+        level = LevelEvaluation(
+            name, support=support_counts(data.loc[data[name_of].astype(str) == name])
+        )
+        for metric in metrics:
+            level.metrics[metric.name] = contrasts[name, metric.name]
+            record_contrast_scale(level.metrics[metric.name], metric, contrast)
+        result.levels[name] = level
+    return result
