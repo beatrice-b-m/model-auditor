@@ -10,13 +10,8 @@ Coverage:
 - End-to-end integration via a full Auditor + bootstrap evaluation.
 """
 
-import matplotlib
-
-matplotlib.use("Agg")  # non-interactive backend; must precede any plt import
-
 import matplotlib.axes
 import matplotlib.figure
-import matplotlib.pyplot as plt
 import pytest
 from matplotlib.text import Annotation
 
@@ -37,17 +32,6 @@ from model_auditor.schemas import (
     LevelMetric,
     ScoreEvaluation,
 )
-
-# ---------------------------------------------------------------------------
-# Shared fixture: close all figures after every test to avoid memory leaks
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _close_figures():
-    yield
-    plt.close("all")
-
 
 # ---------------------------------------------------------------------------
 # Fixture builders

@@ -12,29 +12,13 @@ Coverage:
 
 import math
 
-import matplotlib
-
-matplotlib.use("Agg")  # non-interactive backend; must precede any plt import
-
 import matplotlib.axes
 import matplotlib.figure
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
 
 from model_auditor import Auditor
-
-# ---------------------------------------------------------------------------
-# Shared fixture: close all figures after every test
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _close_figures():
-    yield
-    plt.close("all")
-
 
 # ---------------------------------------------------------------------------
 # Shared helpers / fixtures
