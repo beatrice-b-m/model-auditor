@@ -283,7 +283,7 @@ def evaluate_level(
         counts = binomial_counts(metric, data)
         result.denominator = counts[1] if counts is not None else None
         if not np.isfinite(score):
-            result.status = "undefined" if np.isnan(score) else "unbounded"
+            result.status = _estimate_status(score)
             result.interval_status = "undefined_estimate"
             continue
         if n_bootstraps is None or not metric.ci_eligible:
@@ -357,7 +357,15 @@ def evaluate_feature(
 
 ERROR_GROUPS = ("tp", "tn", "fp", "fn")
 
-ErrorFeatureResult = dict[str, tuple[FeatureEvaluation, dict[str, dict[str, float]]]]
+ErrorFeatureResult = tuple[FeatureEvaluation, dict[str, dict[str, float]]]
+"""One feature's evaluation for one confusion group, and its group-count support."""
+
+
+def _estimate_status(score: float) -> str:
+    """Point-estimate status: ``undefined`` (NaN), ``unbounded`` (inf) or ``ok``."""
+    if np.isnan(score):
+        return "undefined"
+    return "unbounded" if np.isinf(score) else "ok"
 
 
 def _error_point_estimates(
@@ -367,23 +375,29 @@ def _error_point_estimates(
     feature: AuditorFeature,
     metric: AuditorErrorMetric,
     n_bootstraps: Optional[int],
-    global_total_n: int,
     config: InferenceConfig,
-    groups: tuple[str, ...],
-) -> tuple[ErrorFeatureResult, dict[str, list[str]]]:
+) -> tuple[dict[str, ErrorFeatureResult], dict[str, list[str]]]:
     """Original-table estimates, support and analytic intervals for each group.
 
     Returns the per-group results and, per group, the levels still waiting for
     a resampled interval.
     """
     full_counts = _level_counts(full, feature.name)
+    rows = dict(tuple(full.groupby(full[feature.name].astype(str), sort=False)))
     level_support = {
-        name: support_counts(full.loc[full[feature.name].astype(str) == name])
-        for name in levels
+        name: support_counts(rows.get(name, full.iloc[:0])) for name in levels
     }
-    out: ErrorFeatureResult = {}
+    analytic = (
+        n_bootstraps is not None
+        and metric.ci_eligible
+        and config.method == "auto"
+        and config.resampling == "iid"
+        and type(metric) is OddsRatio
+    )
+    resampled = n_bootstraps is not None and metric.ci_eligible and not analytic
+    out: dict[str, ErrorFeatureResult] = {}
     pending: dict[str, list[str]] = {}
-    for group_col in groups:
+    for group_col in ERROR_GROUPS:
         group = full[full[group_col] == 1]
         group_counts = _level_counts(group, feature.name)
         result = FeatureEvaluation(
@@ -400,30 +414,16 @@ def _error_point_estimates(
             level = result.levels[name]
             level.support = deepcopy(level_support[name])
             lm = level.metrics[metric.name]
-            lm.status = (
-                "undefined"
-                if np.isnan(estimate)
-                else "unbounded"
-                if np.isinf(estimate)
-                else "ok"
-            )
+            lm.status = _estimate_status(estimate)
             lm.direction = "none"
             support[name] = {
                 "n": group_count,
-                "pct_overall": group_count / global_total_n
-                if global_total_n
-                else float("nan"),
+                "pct_overall": group_count / len(data) if len(data) else float("nan"),
                 "pct_group": group_count / len(group) if len(group) else float("nan"),
             }
             if np.isnan(estimate):
                 lm.interval_status = "undefined_estimate"
-            elif (
-                n_bootstraps is not None
-                and metric.ci_eligible
-                and config.method == "auto"
-                and config.resampling == "iid"
-                and type(metric) is OddsRatio
-            ):
+            elif analytic:
                 a, b = group_count, count - group_count
                 c = len(group) - group_count
                 d = len(full) - count - c
@@ -433,16 +433,8 @@ def _error_point_estimates(
                 lm.interval = float(ci.low), float(ci.high)
                 lm.interval_method = "conditional_exact"
                 lm.interval_status = "ok"
-        group_pending = [
-            name
-            for name in levels
-            if n_bootstraps is not None
-            and metric.ci_eligible
-            and result.levels[name].metrics[metric.name].interval_status
-            == "not_requested"
-        ]
-        if group_pending:
-            pending[group_col] = group_pending
+            elif resampled:
+                pending.setdefault(group_col, []).append(name)
         out[group_col] = (result, support)
     return out, pending
 
@@ -451,7 +443,7 @@ def _error_resample_statistic(
     full: pd.DataFrame,
     feature: str,
     levels: list[str],
-    out: ErrorFeatureResult,
+    out: Mapping[str, ErrorFeatureResult],
     pending: dict[str, list[str]],
     metric: AuditorErrorMetric,
 ) -> tuple[dict[Hashable, LevelMetric], _Statistic]:
@@ -488,13 +480,11 @@ def evaluate_error_features(
     features: list[AuditorFeature],
     metric: AuditorErrorMetric,
     n_bootstraps: Optional[int],
-    global_total_n: int,
-    inference: InferenceConfig | None = None,
-    groups: tuple[str, ...] = ERROR_GROUPS,
-) -> dict[str, ErrorFeatureResult]:
+    config: InferenceConfig,
+) -> dict[str, dict[str, ErrorFeatureResult]]:
     """Confusion-membership enrichment versus rest, not conditional error rates.
 
-    Evaluates every confusion group in ``groups`` for every feature. Point
+    Evaluates every confusion group in ``ERROR_GROUPS`` for every feature. Point
     estimates always use the original table. IID auto inference uses a
     conditional exact interval for the population OR with the sample OR as the
     reported point estimate. Other designs use diagnosed percentile resampling.
@@ -505,10 +495,12 @@ def evaluate_error_features(
     seeded results match evaluating each feature and group separately.
 
     Returns:
-        ``{feature: {group: (FeatureEvaluation, support)}}`` in input order.
+        ``{group: {feature: (FeatureEvaluation, support)}}`` with groups in
+        ``ERROR_GROUPS`` order and features in input order.
     """
-    config = inference or InferenceConfig()
-    results: dict[str, ErrorFeatureResult] = {}
+    results: dict[str, dict[str, ErrorFeatureResult]] = {
+        group_col: {} for group_col in ERROR_GROUPS
+    }
     # Keyed by the rows each feature keeps; insertion order is first use.
     shared: dict[
         bytes,
@@ -522,17 +514,10 @@ def evaluate_error_features(
             else list(_level_counts(full, feature.name))
         )
         out, pending = _error_point_estimates(
-            data,
-            full,
-            levels,
-            feature,
-            metric,
-            n_bootstraps,
-            global_total_n,
-            config,
-            groups,
+            data, full, levels, feature, metric, n_bootstraps, config
         )
-        results[feature.name] = out
+        for group_col, result in out.items():
+            results[group_col][feature.name] = result
         if not pending:
             continue
         kept = (

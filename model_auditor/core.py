@@ -35,7 +35,6 @@ from model_auditor._comparisons import (
     run_hypothesis,
 )
 from model_auditor._evaluation import (
-    ERROR_GROUPS,
     evaluate_error_features,
     evaluate_feature,
     evaluate_level,
@@ -753,37 +752,22 @@ class Auditor:
         )
         error_eval.metadata["estimand"] = "confusion_membership_enrichment_vs_rest"
 
-        # Global dataset size used as the denominator for all % overall calculations.
-        # Computed from the full data slice, before any per-feature dropna.
-        global_total_n = len(data_slice)
-        error_eval.global_total_n = global_total_n
-
+        error_eval.global_total_n = len(data_slice)
         metric = error_metric if error_metric is not None else OddsRatio()
         error_eval.metadata["error_metric"] = metric.name
-
-        # Each set of resamples serves all four groups and every feature that
-        # keeps the same rows. Groups and support keys are created first to keep
-        # TP, TN, FP, FN order.
-        for group_col in ERROR_GROUPS:
+        by_group = evaluate_error_features(
+            data_slice, list(eval_features.values()), metric, n_bootstraps, inference
+        )
+        for group_col, by_feature in by_group.items():
             error_eval.groups[group_col] = ScoreEvaluation(
                 name=group_col,
                 label=group_col.upper(),
+                features={name: result for name, (result, _) in by_feature.items()},
                 metadata=deepcopy(error_eval.metadata),
             )
-            error_eval.support_data[group_col] = {}
-        by_feature = evaluate_error_features(
-            data=data_slice,
-            features=list(eval_features.values()),
-            metric=metric,
-            n_bootstraps=n_bootstraps,
-            inference=inference,
-            global_total_n=global_total_n,
-        )
-        for feature_name, by_group in by_feature.items():
-            for group_col, (feature_eval, support) in by_group.items():
-                error_eval.groups[group_col].features[feature_name] = feature_eval
-                error_eval.support_data[group_col][feature_name] = support
-
+            error_eval.support_data[group_col] = {
+                name: support for name, (_, support) in by_feature.items()
+            }
         return error_eval
 
     def evaluate_calibration(
