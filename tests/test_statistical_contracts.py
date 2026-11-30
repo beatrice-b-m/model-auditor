@@ -6,7 +6,7 @@ import pytest
 from scipy.stats import binom
 from sklearn.metrics import brier_score_loss, log_loss
 
-from model_auditor import InferenceConfig
+from model_auditor import Auditor, InferenceConfig
 from model_auditor.metrics import (
     AUROC,
     FNR,
@@ -212,6 +212,25 @@ def test_calibration_bins_include_empty_and_endpoint_bins():
     assert np.isnan(result.bins.loc[result.bins.n == 0, "observed_frequency"]).all()
     assert overall(result.summary, "brier_score").score == pytest.approx(0.03125)
     assert overall(result.summary, "calibration_slope").status == "undefined"
+
+
+def test_calibration_summary_uses_score_label_and_full_metric_metadata():
+    a = Auditor(pd.DataFrame({"y": [0, 1, 1, 0], "s": [0.1, 0.9, 0.6, 0.4]}))
+    a.add_outcome("y")
+    a.add_score("s", label="Risk")
+    result = a.evaluate_calibration("s", bins=2, n_bootstraps=None)
+    assert (result.summary.name, result.summary.label) == ("s", "Risk")
+    entries = {m["name"]: m for m in result.metadata["metrics"]}
+    assert list(entries) == [
+        "brier_score",
+        "log_loss",
+        "calibration_intercept",
+        "calibration_slope",
+    ]
+    assert entries["log_loss"]["label"] == "Log loss"
+    assert set(entries["log_loss"]["parameters"]) == {"clip_epsilon"}
+    assert entries["brier_score"]["alias_of"] is None
+    assert result.summary.metadata == result.metadata == result.bins.attrs["metadata"]
 
 
 def test_calibration_fits_known_binomial_frequencies():
