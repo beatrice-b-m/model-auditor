@@ -35,6 +35,7 @@ from model_auditor._comparisons import (
 )
 from model_auditor._evaluation import (
     MetricInfo,
+    describe_error_metric,
     describe_metric,
     evaluate_error_features,
     evaluate_feature,
@@ -654,6 +655,8 @@ class Auditor:
             ValueError: If no metrics have been defined with .set_metrics() first.
             ValueError: If score_name is not found in the registered scores.
             ValueError: If a required decision threshold is not configured.
+            ValueError: If error_metric is a class or has a malformed name, label,
+                ci_eligible, compute or exact_interval.
 
         Notes:
             Results include synthetic "overall" first, followed by registered features.
@@ -731,9 +734,10 @@ class Auditor:
                 and missing-feature policy. Intervals are pointwise and condition
                 on fixed predictions and thresholds; no selection correction.
             cohort: Optional evaluation-cohort identifier (default None) saved with provenance.
-            error_metric: Optional custom count-based enrichment metric. Use
-                to_numeric_dataframe() for generic exports; the legacy wide
-                export is specific to OddsRatio.
+            error_metric: Optional count-based enrichment metric instance
+                implementing AuditorErrorMetric; default None uses OddsRatio().
+                Its name, label, parameters and exact_interval are recorded in
+                metadata["error_metric_details"].
 
         Returns:
             ErrorEvaluation containing one ScoreEvaluation per confusion group.
@@ -743,6 +747,8 @@ class Auditor:
             ValueError: If no outcome has been defined with .add_outcome() first.
             ValueError: If score_name is not found in the registered scores.
             ValueError: If a required decision threshold is not configured.
+            ValueError: If error_metric is a class or has a malformed name, label,
+                ci_eligible, compute or exact_interval.
 
         Notes:
             Results include synthetic "overall" first, followed by registered features.
@@ -752,6 +758,8 @@ class Auditor:
             empty data, missing columns, nonfinite scores, nonbinary/missing truth,
             invalid thresholds or cluster IDs raise ValueError. Undefined metrics are
             NaN, not zero. See InferenceConfig for bootstrap failure diagnostics."""
+        metric = error_metric if error_metric is not None else OddsRatio()
+        details = describe_error_metric(metric)
         prepared = self._prepare(
             score_name,
             threshold,
@@ -770,8 +778,8 @@ class Auditor:
             metadata=self._metadata(prepared),
         )
         error_eval.metadata["estimand"] = "confusion_membership_enrichment_vs_rest"
-        metric = error_metric if error_metric is not None else OddsRatio()
         error_eval.metadata["error_metric"] = metric.name
+        error_eval.metadata["error_metric_details"] = details
         by_group = evaluate_error_features(
             data_slice,
             list(prepared.features.values()),

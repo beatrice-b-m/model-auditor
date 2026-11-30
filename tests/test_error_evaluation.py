@@ -14,6 +14,8 @@ Coverage:
 - to_wide_dataframe() produces the expected wide cross-group format.
 - to_wide_dataframe() includes OR CI columns populated from LevelMetric.interval.
 - Validation errors: missing data, missing outcome, bad score name, no threshold.
+- Error metrics: OddsRatio subclasses keep the exact interval; malformed
+  metrics are rejected; metadata records name, label and parameters.
 
 The evaluations below are computed once per module and only read by tests.
 """
@@ -24,6 +26,7 @@ import pandas as pd
 import pytest
 
 from model_auditor import Auditor, InferenceConfig
+from model_auditor.error_metrics import OddsRatio
 from model_auditor.schemas import ConditionalThreshold, ErrorEvaluation, ScoreEvaluation
 from tests.helpers import auditor
 
@@ -720,3 +723,94 @@ class TestStyleDataframe:
 
     def test_enrichment_has_no_performance_colors(self, plain):
         assert "background-color" not in _render_html(plain.style_dataframe())
+
+
+# ---------------------------------------------------------------------------
+# TestErrorMetricCapabilities
+# ---------------------------------------------------------------------------
+
+
+class _Subclassed(OddsRatio):
+    name = "subclassed_or"
+    label = "Subclassed OR"
+
+
+class _Enrichment:
+    name = "enrichment"
+    label = "Enrichment"
+    ci_eligible = False
+    parameters = {"kind": "share"}
+
+    def compute(self, group_count, group_total, full_count, full_total):
+        return group_count / group_total if group_total else float("nan")
+
+
+class TestErrorMetricCapabilities:
+    """Error metrics declare their exact interval and are validated up front."""
+
+    def test_odds_ratio_subclass_keeps_the_exact_interval(self, boot):
+        result = _make_auditor(_make_df()).evaluate_errors(
+            score_name="score",
+            n_bootstraps=100,
+            inference=InferenceConfig(random_state=0),
+            error_metric=_Subclassed(),
+        )
+        for group in GROUPS:
+            built_in = _odds_ratio(boot, group, "Female")
+            sub = result.groups[group].features["gender"].levels["Female"]
+            sub = sub.metrics["subclassed_or"]
+            assert sub.interval_method == built_in.interval_method
+            assert sub.interval_method == "conditional_exact"
+            assert sub.interval == built_in.interval
+
+    def test_metadata_records_the_error_metric(self, plain):
+        assert plain.metadata["error_metric"] == "odds_ratio"
+        assert plain.metadata["error_metric_details"] == {
+            "name": "odds_ratio",
+            "label": "Odds Ratio",
+            "parameters": {},
+            "exact_interval": "conditional_odds_ratio",
+        }
+        assert plain.groups["tp"].metadata["error_metric_details"]["name"] == (
+            "odds_ratio"
+        )
+
+    def test_custom_metric_details_are_copied(self):
+        metric = _Enrichment()
+        result = _make_auditor(_make_df()).evaluate_errors(
+            score_name="score", n_bootstraps=None, error_metric=metric
+        )
+        details = result.metadata["error_metric_details"]
+        assert details == {
+            "name": "enrichment",
+            "label": "Enrichment",
+            "parameters": {"kind": "share"},
+            "exact_interval": None,
+        }
+        details["parameters"]["kind"] = "changed"
+        assert metric.parameters == {"kind": "share"}
+
+    def test_class_is_rejected_with_a_hint(self):
+        with pytest.raises(ValueError, match=r"is a class; pass an instance"):
+            _make_auditor(_make_df()).evaluate_errors(
+                score_name="score", error_metric=OddsRatio
+            )
+
+    @pytest.mark.parametrize(
+        ("attributes", "message"),
+        [
+            ({"name": None}, "name must be a nonempty string"),
+            ({"label": 1}, "label must be a string"),
+            ({"ci_eligible": None}, "ci_eligible must be True or False"),
+            ({"compute": None}, "needs a callable compute"),
+            ({"exact_interval": "wald"}, "exact_interval must be None or one of"),
+        ],
+    )
+    def test_malformed_metric_is_rejected(self, attributes, message):
+        metric = _Enrichment()
+        for key, value in attributes.items():
+            setattr(metric, key, value)
+        with pytest.raises(ValueError, match=message):
+            _make_auditor(_make_df()).evaluate_errors(
+                score_name="score", n_bootstraps=None, error_metric=metric
+            )
