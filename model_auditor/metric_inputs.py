@@ -1,13 +1,12 @@
-"""Metric input calculations for confusion matrix components.
+"""Metric inputs: per-row columns that metrics aggregate.
 
-This module defines the AuditorMetricInput protocol and provides
-implementations for calculating true positives, false positives,
-true negatives, and false negatives from prediction data.
-
-Built-in transforms compute vectorized 0/1 indicators and mutate the supplied
-DataFrame by adding or replacing a column. Auditor uses these on private slices.
-Direct callers should pass a copy when they need to preserve their input.
-Register custom inputs with Auditor.register_metric_input().
+Defines the AuditorMetricInput protocol and the built-in confusion indicators
+(tp, fp, tn, fn). Built-in transforms read nonmissing binary _truth and
+_binary_pred columns (binary validity is checked by Auditor evaluation, not
+here) and add or replace an integer 0/1 column named after the input, mutating
+and returning the supplied DataFrame with its rows and index unchanged. Auditor
+uses them on private frames; direct callers should pass a copy to preserve
+their input. Register custom inputs with Auditor.register_metric_input().
 """
 
 from collections.abc import Mapping
@@ -21,8 +20,7 @@ import pandas as pd
 class AuditorMetricInput(Protocol):
     """Protocol defining the interface for metric input calculators.
 
-    Metric inputs are intermediate values computed row-wise that are
-    then used by metrics for aggregation (e.g., TP, FP, TN, FN).
+    A metric input adds one per-row column, such as tp, that metrics aggregate.
 
     Attributes:
         name: Column name to use when adding this input to a DataFrame.
@@ -61,29 +59,13 @@ class AuditorMetricInput(Protocol):
 
 
 class TruePositives(AuditorMetricInput):
-    """Calculator for true positive indicators.
-
-    Produces 1 for rows where both ground truth and prediction are positive,
-    0 otherwise.
-    """
+    """True positive indicator: 1 where truth and prediction are both positive."""
 
     name: str = "tp"
     label: str = "TP"
     inputs: list[str] = ["_truth", "_binary_pred"]
 
     def data_transform(self, data: pd.DataFrame) -> pd.DataFrame:
-        """Add or replace the tp indicator column using vectorized comparisons.
-
-        Args:
-            data: DataFrame with nonmissing binary _truth and _binary_pred columns.
-                Binary validity is not checked here; Auditor evaluation validates it.
-
-        Returns:
-            The same DataFrame object, mutated in place with integer 0/1 column tp.
-            Row order and index are preserved; copy data first to avoid mutation.
-
-        Raises:
-            KeyError: A required input column is missing."""
         data[self.name] = (
             (data["_truth"] == 1.0) & (data["_binary_pred"] == 1.0)
         ).astype(int)
@@ -91,29 +73,13 @@ class TruePositives(AuditorMetricInput):
 
 
 class FalsePositives(AuditorMetricInput):
-    """Calculator for false positive indicators.
-
-    Produces 1 for rows where ground truth is negative but prediction is
-    positive, 0 otherwise.
-    """
+    """False positive indicator: 1 where truth is negative and prediction positive."""
 
     name: str = "fp"
     label: str = "FP"
     inputs: list[str] = ["_truth", "_binary_pred"]
 
     def data_transform(self, data: pd.DataFrame) -> pd.DataFrame:
-        """Add or replace the fp indicator column using vectorized comparisons.
-
-        Args:
-            data: DataFrame with nonmissing binary _truth and _binary_pred columns.
-                Binary validity is not checked here; Auditor evaluation validates it.
-
-        Returns:
-            The same DataFrame object, mutated in place with integer 0/1 column fp.
-            Row order and index are preserved; copy data first to avoid mutation.
-
-        Raises:
-            KeyError: A required input column is missing."""
         data[self.name] = (
             (data["_truth"] == 0.0) & (data["_binary_pred"] == 1.0)
         ).astype(int)
@@ -121,29 +87,13 @@ class FalsePositives(AuditorMetricInput):
 
 
 class TrueNegatives(AuditorMetricInput):
-    """Calculator for true negative indicators.
-
-    Produces 1 for rows where both ground truth and prediction are negative,
-    0 otherwise.
-    """
+    """True negative indicator: 1 where truth and prediction are both negative."""
 
     name: str = "tn"
     label: str = "TN"
     inputs: list[str] = ["_truth", "_binary_pred"]
 
     def data_transform(self, data: pd.DataFrame) -> pd.DataFrame:
-        """Add or replace the tn indicator column using vectorized comparisons.
-
-        Args:
-            data: DataFrame with nonmissing binary _truth and _binary_pred columns.
-                Binary validity is not checked here; Auditor evaluation validates it.
-
-        Returns:
-            The same DataFrame object, mutated in place with integer 0/1 column tn.
-            Row order and index are preserved; copy data first to avoid mutation.
-
-        Raises:
-            KeyError: A required input column is missing."""
         data[self.name] = (
             (data["_truth"] == 0.0) & (data["_binary_pred"] == 0.0)
         ).astype(int)
@@ -151,29 +101,13 @@ class TrueNegatives(AuditorMetricInput):
 
 
 class FalseNegatives(AuditorMetricInput):
-    """Calculator for false negative indicators.
-
-    Produces 1 for rows where ground truth is positive but prediction is
-    negative, 0 otherwise.
-    """
+    """False negative indicator: 1 where truth is positive and prediction negative."""
 
     name: str = "fn"
     label: str = "FN"
     inputs: list[str] = ["_truth", "_binary_pred"]
 
     def data_transform(self, data: pd.DataFrame) -> pd.DataFrame:
-        """Add or replace the fn indicator column using vectorized comparisons.
-
-        Args:
-            data: DataFrame with nonmissing binary _truth and _binary_pred columns.
-                Binary validity is not checked here; Auditor evaluation validates it.
-
-        Returns:
-            The same DataFrame object, mutated in place with integer 0/1 column fn.
-            Row order and index are preserved; copy data first to avoid mutation.
-
-        Raises:
-            KeyError: A required input column is missing."""
         data[self.name] = (
             (data["_truth"] == 1.0) & (data["_binary_pred"] == 0.0)
         ).astype(int)
