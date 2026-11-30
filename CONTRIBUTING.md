@@ -50,7 +50,7 @@ outside the checkout, and verify `model_auditor.__file__` points to that install
 | `metrics.py`, `error_metrics.py` | Metric protocols and numerical definitions |
 | `metric_inputs.py`, `utils.py` | Vectorized confusion indicators and input discovery |
 | `schemas.py` | Configuration/result dataclasses and DataFrame exports; public presentation methods delegate |
-| `_styling.py` | Table formatting and relative performance colors |
+| `_tables.py` | Formatted, styled and error tables behind the result exports; relative performance colors |
 | `plotting/intervals.py`, `plotting/distributions.py` | Optional Matplotlib renderers |
 | `plotting/plotters.py`, `plotting/schemas.py` | Hierarchy compilation and Plotly-compatible arrays |
 | `tests/` | Metric oracles, evaluation integration, regressions, and plotting/table behavior |

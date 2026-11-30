@@ -15,7 +15,7 @@ import re
 
 import pandas as pd
 
-from model_auditor._styling import _is_count_metric
+from model_auditor._tables import _is_count_metric
 from model_auditor.schemas import (
     FeatureEvaluation,
     LevelEvaluation,
