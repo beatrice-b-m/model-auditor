@@ -380,6 +380,9 @@ def plot_metric_intervals(
 ) -> dict[str, tuple[Figure, Axes]]:
     """Create interval plots for a metric across feature levels.
 
+    Implements ``ScoreEvaluation.plot_metric_intervals``, which documents the
+    full contract.
+
     For each selected feature, produces one matplotlib figure with an
     error-bar per level: the point marks the metric estimate (score) and
     the whiskers extend to stored analytic or bootstrap CI bounds.

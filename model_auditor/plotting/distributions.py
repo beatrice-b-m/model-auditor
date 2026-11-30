@@ -26,6 +26,9 @@ def plot_score_distributions(
 ) -> dict[str, tuple[Figure, _NDArray[np.object_]]]:
     """Visualize score distributions stratified by feature levels.
 
+    Implements ``Auditor.plot_score_distributions``, which documents the
+    full contract.
+
     For each selected feature, produces a figure with vertically stacked
     histograms — one subplot per level — all sharing the same x-axis
     (score values).  Bins are computed once from the full feature slice

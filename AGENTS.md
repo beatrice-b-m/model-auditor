@@ -12,24 +12,23 @@ Model Auditor is a synchronous Python library for subgroup evaluation of binary 
 
 ## Inline API documentation
 
-- Update docstrings and type annotations alongside every public API change,
-  including exports, supported submodule APIs, public members, and returned objects.
-- Use existing Google-style docstrings (`Args`, `Returns`, `Raises`,
-  `Attributes`, and `Example`), covering purpose, parameters and defaults,
-  returns, relevant exceptions, and runnable examples where useful. Document
-  exported entry points and forwarding methods, not only implementation helpers.
-- Explain applicable contracts: missing values, units, ordering, mutation,
-  side effects, ownership, limits, and serialization. Keep essential guidance
-  in docstrings and consistent with README.md, CONTRIBUTING.md, and the
-  release-matched documentation site under the synchronization policy above.
-- Provide precise public types and statically discoverable signatures,
-  including decorator-added controls and forwarded options. Keep private
-  arguments out of supported interfaces and optional dependencies out of core
-  runtime imports; retain the packaged `py.typed` marker.
-- Execute changed examples and run applicable documentation and typing checks.
-  For interface changes, check signatures, completions, and result navigation,
-  distinguishing static/editor checks from runtime introspection. Bring touched
-  public interfaces into compliance. See CONTRIBUTING.md for validation commands.
+- Update docstrings and type annotations with every public API change. Use
+  Google style (`Args`, `Returns`, `Raises`, `Attributes`, `Example`).
+- Document each contract once, in the most specific place: missing values,
+  units, ordering, mutation, side effects, limits, and serialization. Other
+  places point to it instead of restating it.
+- Dataclasses: the class `Args` or `Attributes` section holds each field's full
+  text. Each field keeps a docstring of at most one line for editor hovers.
+- Forwarding: the public method holds the full docstring. The implementation
+  function or renderer gets a short pointer naming that method, with one-line
+  `Args` entries. Keep forwarded signatures explicit so editors can see them.
+- Overrides of protocol methods (such as `data_call`, `data_transform`, or
+  `compute`) that behave as the protocol says have no docstring and inherit
+  it. An override that behaves differently gets a full docstring of its own.
+- Sibling classes built from the same pattern share one docstring template.
+- Keep signatures statically discoverable, private arguments out of supported
+  interfaces, optional dependencies out of core imports, and the `py.typed`
+  marker. Run the documentation and typing checks listed in CONTRIBUTING.md.
 
 ## Git commits
 

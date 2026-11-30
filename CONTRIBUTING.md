@@ -27,14 +27,14 @@ Use `python -m ruff format .` to format changes. CI runs the tests on Python 3.1
 
 The `plotting` extra installs Matplotlib and Plotly; `styling` installs Jinja2. Core evaluation must remain usable without these extras. The `dev` extra includes both plus the verification tools.
 
-Inline documentation uses Google-style docstrings. Tests execute doctest examples,
-check public parameter documentation and dataclass field hovers, and compare
-forwarded plotting signatures. The Pyright consumer fixture checks public return
-types under Python 3.10 rules; it is not a full implementation type audit. The
-Jedi script checks static signature help, completions, hovers, and navigation;
-it does not launch an editor. Keep optional rendering types under TYPE_CHECKING.
-Runtime `typing.get_type_hints()` callers must supply these optional names when
-resolving plotting annotations without runtime imports.
+Inline documentation policy is in AGENTS.md. `tests/test_inline_api_docs.py`
+runs doctest examples, checks parameter help (inherited docstrings count),
+dataclass field coverage and one-line field hovers, and forwarded plotting
+signatures. The Pyright fixture checks public return types under Python 3.10
+rules; it is not a full type audit. The Jedi script checks static signature
+help, completions, hovers, and navigation; it does not launch an editor.
+Plotting annotations use optional types imported under TYPE_CHECKING, so runtime
+`typing.get_type_hints()` callers must supply those names.
 
 For distribution changes, inspect both wheel and sdist for `model_auditor/py.typed`
 and annotated sources. Install the wheel in a separate environment, run checks
