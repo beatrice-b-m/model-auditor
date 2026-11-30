@@ -10,6 +10,7 @@ from scipy.stats import binomtest, norm
 from scipy.stats.contingency import odds_ratio
 
 from model_auditor.error_metrics import AuditorErrorMetric, OddsRatio
+from model_auditor.metric_inputs import CONFUSION_GROUPS
 from model_auditor.metrics import AuditorMetric
 from model_auditor.schemas import (
     AuditorFeature,
@@ -355,8 +356,6 @@ def evaluate_feature(
     return result
 
 
-ERROR_GROUPS = ("tp", "tn", "fp", "fn")
-
 ErrorFeatureResult = tuple[FeatureEvaluation, dict[str, dict[str, float]]]
 """One feature's evaluation for one confusion group, and its group-count support."""
 
@@ -397,7 +396,7 @@ def _error_point_estimates(
     resampled = n_bootstraps is not None and metric.ci_eligible and not analytic
     out: dict[str, ErrorFeatureResult] = {}
     pending: dict[str, list[str]] = {}
-    for group_col in ERROR_GROUPS:
+    for group_col in CONFUSION_GROUPS:
         group = full[full[group_col] == 1]
         group_counts = _level_counts(group, feature.name)
         result = FeatureEvaluation(
@@ -484,7 +483,7 @@ def evaluate_error_features(
 ) -> dict[str, dict[str, ErrorFeatureResult]]:
     """Confusion-membership enrichment versus rest, not conditional error rates.
 
-    Evaluates every confusion group in ``ERROR_GROUPS`` for every feature. Point
+    Evaluates every confusion group in ``CONFUSION_GROUPS`` for every feature. Point
     estimates always use the original table. IID auto inference uses a
     conditional exact interval for the population OR with the sample OR as the
     reported point estimate. Other designs use diagnosed percentile resampling.
@@ -496,10 +495,10 @@ def evaluate_error_features(
 
     Returns:
         ``{group: {feature: (FeatureEvaluation, support)}}`` with groups in
-        ``ERROR_GROUPS`` order and features in input order.
+        ``CONFUSION_GROUPS`` order and features in input order.
     """
     results: dict[str, dict[str, ErrorFeatureResult]] = {
-        group_col: {} for group_col in ERROR_GROUPS
+        group_col: {} for group_col in CONFUSION_GROUPS
     }
     # Keyed by the rows each feature keeps; insertion order is first use.
     shared: dict[
