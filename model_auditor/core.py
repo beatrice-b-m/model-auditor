@@ -232,8 +232,8 @@ class Auditor:
             instances are shared with the caller.
 
     Raises:
-        ValueError: Invalid feature names, metrics that set_metrics() rejects, or
-            an outcome supplied without data.
+        ValueError: Feature names or columns that add_feature() rejects, metrics
+            that set_metrics() rejects, or an outcome supplied without data.
         KeyError: The supplied outcome column is absent from data.
 
     Example:
@@ -299,12 +299,12 @@ class Auditor:
             add_outcome() again after replacing data; an existing raw ``_truth``
             column is retained but does not count as outcome registration."""
         new = data.copy()
-        self._intersections = {
+        intersections = {
             name: components
             for name, components in self._intersections.items()
             if name in self.features
         }
-        for name, components in self._intersections.items():
+        for name, components in intersections.items():
             missing = [column for column in components if column not in new]
             if missing:
                 raise ValueError(
@@ -312,6 +312,7 @@ class Auditor:
                     f"component column(s) {missing!r}."
                 )
             new[name] = _intersection_values(new, components)
+        self._intersections = intersections
         self.data = new
         self.outcome = None
 
@@ -323,28 +324,35 @@ class Auditor:
         """Register or replace a subgroup column without modifying the input data.
 
         Args:
-            name: Column name. Existence is checked during evaluation.
+            name: Column name. With data loaded, the column must exist; a feature
+                registered before add_data() is checked during evaluation.
             label: Optional display label; None (default) uses the column name.
 
         Raises:
             ValueError: name is reserved (overall, _truth, _pred, _binary_pred,
-                tp, tn, fp or fn).
+                tp, tn, fp, fn or a ``__reference_`` prefix), matches a registered
+                metric input, or is absent from loaded data.
 
         Notes:
             Evaluations use declared categorical order, including unobserved levels
             with NaN estimates. Other levels are sorted after conversion to strings.
             Distinct values with the same string label are rejected during evaluation.
             Missing levels follow InferenceConfig.missing; the default excludes them."""
-        if name in _RESERVED_FEATURE_NAMES:
+        self._check_feature_name(name)
+        if self.data is not None and name not in self.data:
+            raise ValueError(f"Feature column {name!r} not found in data.")
+        self._intersections.pop(name, None)
+        self.features[name] = AuditorFeature(name=name, label=label)
+
+    def _check_feature_name(self, name: str) -> None:
+        if name in _RESERVED_FEATURE_NAMES or name.startswith(_REFERENCE_PREFIX):
             raise ValueError(
                 f"Feature name {name!r} is reserved for evaluation columns."
             )
-        self._intersections.pop(name, None)
-        feature = AuditorFeature(
-            name=name,
-            label=label,
-        )
-        self.features[feature.name] = feature
+        if name in self._registered_inputs:
+            raise ValueError(
+                f"Feature name {name!r} matches a registered metric input."
+            )
 
     def add_score(
         self,
@@ -674,8 +682,9 @@ class Auditor:
         if name in self.data:
             raise ValueError("Intersection name must not overwrite an existing column.")
         values = _intersection_values(self.data, tuple(features))
-        self.add_feature(name, label)
+        self._check_feature_name(name)
         self.data[name] = values
+        self.features[name] = AuditorFeature(name=name, label=label)
         self._intersections[name] = tuple(features)
 
     def evaluate_metrics(
@@ -1148,7 +1157,7 @@ class Auditor:
         self,
         score_name: str,
         feature: str,
-        reference: str,
+        reference: Any,
         *,
         threshold: Optional[ThresholdSpec] = None,
         contrast: Literal["difference", "ratio"] = "difference",
@@ -1170,7 +1179,8 @@ class Auditor:
         Args:
             score_name: Registered score to evaluate.
             feature: Registered subgroup feature name.
-            reference: Observed level's string label, as shown in result objects.
+            reference: Observed level, as its string label (as shown in result
+                objects) or its raw value, for example 1 for an integer column.
                 An absent reference raises ValueError. The reference itself is omitted
                 from returned levels; declared unobserved categories remain as NaN.
             threshold: Optional override for the score's scalar/conditional policy;
@@ -1223,6 +1233,9 @@ class Auditor:
         data, categories = prepare_feature_levels(
             prepared.data, feature, prepared.config.missing
         )
+        if not isinstance(reference, str):
+            matches = data.loc[data[feature] == reference, feature]
+            reference = str(matches.iloc[0]) if len(matches) else str(reference)
         if reference not in set(data[feature].astype(str)):
             raise ValueError("Reference must be an observed feature level.")
         result = self._comparison_result(

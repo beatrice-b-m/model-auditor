@@ -61,7 +61,11 @@ def test_nonfinite_scores_are_rejected(auditor, method, bad_value):
 
 @pytest.mark.parametrize("method", ["evaluate_metrics", "evaluate_errors"])
 def test_missing_registered_column_has_clear_error(auditor, method):
+    with pytest.raises(ValueError, match="Feature column 'missing' not found"):
+        auditor.add_feature("missing")
+    auditor.data["missing"] = "a"
     auditor.add_feature("missing")
+    auditor.data = auditor.data.drop(columns="missing")
     with pytest.raises(ValueError, match="columns not found.*missing"):
         getattr(auditor, method)("score", n_bootstraps=None)
 
