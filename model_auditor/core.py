@@ -1234,7 +1234,8 @@ class Auditor:
             prepared.data, feature, prepared.config.missing
         )
         if not isinstance(reference, str):
-            matches = data.loc[data[feature] == reference, feature]
+            raw = prepared.data[feature]
+            matches = raw[(raw == reference).fillna(False).to_numpy(dtype=bool)]
             reference = str(matches.iloc[0]) if len(matches) else str(reference)
         if reference not in set(data[feature].astype(str)):
             raise ValueError("Reference must be an observed feature level.")
