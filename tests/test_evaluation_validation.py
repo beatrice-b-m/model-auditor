@@ -150,6 +150,9 @@ def test_unknown_input_has_clear_error(auditor):
         inputs = ["unknown_input"]
         ci_eligible = False
 
+        def data_call(self, data):
+            return 0.0
+
     auditor.set_metrics([BadMetric()])
     with pytest.raises(ValueError, match="Unknown metric input 'unknown_input'"):
         auditor.evaluate_metrics("score", n_bootstraps=None)

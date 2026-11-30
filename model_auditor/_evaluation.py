@@ -1,8 +1,10 @@
 """Binary subgroup estimates and inference, independent of Auditor state."""
 
-from collections.abc import Callable, Hashable, Mapping
+import inspect
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from copy import deepcopy
-from typing import Optional
+from dataclasses import dataclass
+from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
@@ -86,56 +88,169 @@ def support_counts(data: pd.DataFrame) -> dict[str, int]:
     return result
 
 
-def metric_scale(metric: AuditorMetric) -> float:
-    """Return a metric's optional constant reporting scale, validated.
+@dataclass(frozen=True)
+class MetricInfo:
+    """A metric's validated capabilities, read once per evaluation call.
 
-    A missing ``scale`` attribute means 1.0. The scale must be a finite,
-    positive real number (booleans are rejected).
+    Every consumer reads this instead of probing the metric with getattr; only
+    ``data_call`` is still called on the metric itself. Absent optional
+    attributes mean scale 1.0, parameters ``{}`` and direction None.
     """
-    scale = getattr(metric, "scale", 1.0)
-    if (
-        isinstance(scale, (bool, np.bool_))
-        or not isinstance(scale, (int, float, np.integer, np.floating))
-        or not np.isfinite(scale)
-        or scale <= 0
-    ):
-        raise ValueError(
-            f"Metric {metric.name!r} scale must be a finite positive number."
-        )
-    return float(scale)
+
+    metric: AuditorMetric
+    name: str
+    label: str
+    inputs: tuple[str, ...]
+    ci_eligible: bool
+    direction: Optional[str]
+    scale: float
+    parameters: Any
+    alias_of: Optional[str]
+    binomial_columns: Optional[tuple[str, ...]]
+    binomial_indicator: Optional[str]
+
+    @property
+    def dependencies(self) -> list[str]:
+        """Direct inputs plus any binomial interval columns."""
+        names = list(self.inputs)
+        if self.binomial_indicator is not None:
+            names.append(self.binomial_indicator)
+        if self.binomial_columns is not None:
+            names.extend(self.binomial_columns)
+        return names
+
+    def value(self, data: pd.DataFrame) -> Any:
+        """Evaluate on prepared rows and apply the reporting scale.
+
+        The raw ``data_call`` result is returned unchanged (including NumPy
+        integer counts) when the scale is 1.0, so unscaled outputs keep types.
+        """
+        value = self.metric.data_call(data)
+        return value if self.scale == 1.0 else value * self.scale
+
+    def result_parameters(self) -> Any:
+        """A fresh copy of the parameters, with ``scale`` when it is not 1.0."""
+        parameters = deepcopy(self.parameters)
+        if self.scale != 1.0:
+            parameters["scale"] = self.scale
+        return parameters
+
+    def binomial_counts(self, data: pd.DataFrame) -> tuple[int, int] | None:
+        """Successes and trials for an analytic rate interval, or None."""
+        if self.binomial_columns is not None:
+            success, failure = self.binomial_columns
+            successes = int(data[success].sum())
+            return successes, successes + int(data[failure].sum())
+        if self.binomial_indicator is not None:
+            return int(data[self.binomial_indicator].sum()), len(data)
+        return None
 
 
-def metric_value(metric: AuditorMetric, data: pd.DataFrame) -> float:
-    """Evaluate a metric on prepared rows and apply its reporting scale.
+def metric_dependencies(metric: AuditorMetric) -> list[str]:
+    """Input names a metric needs, read without validation for input planning."""
+    return describe_metric(metric, validate=False).dependencies
 
-    The raw ``data_call`` result is returned unchanged (including NumPy integer
-    counts) when the scale is 1.0, so unscaled outputs keep their types.
+
+def _is_real(value: object) -> bool:
+    return not isinstance(value, (bool, np.bool_)) and isinstance(
+        value, (int, float, np.integer, np.floating)
+    )
+
+
+def describe_metric(metric: AuditorMetric, *, validate: bool = True) -> MetricInfo:
+    """Validate a metric instance and read its capabilities once.
+
+    ``validate=False`` only reads the attributes, for input planning before an
+    evaluation's own checks run.
+
+    Raises:
+        ValueError: The metric is a class rather than an instance; its name is
+            not a nonempty string; its label is not a string; inputs is not a
+            list of column names; ci_eligible is not a boolean; data_call is
+            not callable; scale is not a finite positive number; or
+            binomial_columns or binomial_indicator do not name columns.
     """
-    value = metric.data_call(data)
-    scale = metric_scale(metric)
-    return value if scale == 1.0 else value * scale
-
-
-def metric_parameters(metric: AuditorMetric) -> dict:
-    """Copy a metric's parameters, adding ``scale`` only when it is not 1.0."""
-    parameters = deepcopy(getattr(metric, "parameters", {}))
-    scale = metric_scale(metric)
-    if scale != 1.0:
-        parameters["scale"] = scale
-    return parameters
-
-
-def binomial_counts(
-    metric: AuditorMetric, data: pd.DataFrame
-) -> tuple[int, int] | None:
+    if validate:
+        _validate_metric(metric)
     columns = getattr(metric, "binomial_columns", None)
-    if columns is not None:
-        successes = int(data[columns[0]].sum())
-        return successes, successes + int(data[columns[1]].sum())
+    scale = getattr(metric, "scale", 1.0)
+    return MetricInfo(
+        metric=metric,
+        name=getattr(metric, "name", ""),
+        label=getattr(metric, "label", ""),
+        inputs=tuple(metric.inputs),
+        ci_eligible=bool(getattr(metric, "ci_eligible", False)),
+        direction=getattr(metric, "direction", None),
+        scale=float(scale) if validate else scale,
+        parameters=deepcopy(getattr(metric, "parameters", {})) if validate else {},
+        alias_of=getattr(metric, "alias_of", None),
+        binomial_columns=None if columns is None else tuple(columns),
+        binomial_indicator=getattr(metric, "binomial_indicator", None),
+    )
+
+
+def _validate_metric(metric: AuditorMetric) -> None:
+    if inspect.isclass(metric):
+        raise ValueError(
+            f"Metric {metric.__name__!r} is a class; pass an instance such as "
+            f"{metric.__name__}()."
+        )
+    name = getattr(metric, "name", None)
+    if not isinstance(name, str) or not name:
+        raise ValueError("Metric name must be a nonempty string.")
+    if not isinstance(getattr(metric, "label", None), str):
+        raise ValueError(f"Metric {name!r} label must be a string.")
+    inputs = getattr(metric, "inputs", None)
+    if not isinstance(inputs, (list, tuple)) or not all(
+        isinstance(item, str) for item in inputs
+    ):
+        raise ValueError(f"Metric {name!r} inputs must be a list of column names.")
+    ci_eligible = getattr(metric, "ci_eligible", None)
+    if not isinstance(ci_eligible, (bool, np.bool_)):
+        raise ValueError(f"Metric {name!r} ci_eligible must be True or False.")
+    if not callable(getattr(metric, "data_call", None)):
+        raise ValueError(f"Metric {name!r} needs a callable data_call.")
+    scale = getattr(metric, "scale", 1.0)
+    if not _is_real(scale) or not np.isfinite(scale) or scale <= 0:
+        raise ValueError(f"Metric {name!r} scale must be a finite positive number.")
+    columns = getattr(metric, "binomial_columns", None)
+    if columns is not None and (
+        not isinstance(columns, (list, tuple))
+        or len(columns) != 2
+        or not all(isinstance(column, str) for column in columns)
+    ):
+        raise ValueError(f"Metric {name!r} binomial_columns must name two columns.")
     indicator = getattr(metric, "binomial_indicator", None)
-    if indicator is not None:
-        return int(data[indicator].sum()), len(data)
-    return None
+    if indicator is not None and not isinstance(indicator, str):
+        raise ValueError(f"Metric {name!r} binomial_indicator must name a column.")
+
+
+def _analytic_allowed(config: InferenceConfig) -> bool:
+    """Whether auto inference may use an analytic interval for this design."""
+    return config.method == "auto" and config.resampling == "iid"
+
+
+def rate_interval(
+    successes: int, total: int, config: InferenceConfig
+) -> tuple[float, float, str]:
+    """Wilson or, with ``rate_interval="exact"``, Clopper-Pearson bounds."""
+    if config.rate_interval == "exact":
+        ci = binomtest(successes, total).proportion_ci(
+            confidence_level=config.confidence_level, method="exact"
+        )
+        return float(ci.low), float(ci.high), "clopper_pearson"
+    lower, upper = wilson_interval(successes, total, config.confidence_level)
+    return lower, upper, "wilson"
+
+
+def odds_ratio_interval(
+    a: int, b: int, c: int, d: int, config: InferenceConfig
+) -> tuple[float, float]:
+    """Conditional exact interval for the 2x2 table [[a, b], [c, d]]."""
+    ci = odds_ratio([[a, b], [c, d]], kind="conditional").confidence_interval(
+        confidence_level=config.confidence_level
+    )
+    return float(ci.low), float(ci.high)
 
 
 def wilson_interval(
@@ -264,7 +379,7 @@ def bootstrap_summary(
 
 
 def evaluate_level(
-    metrics: list[AuditorMetric],
+    metrics: Sequence[MetricInfo],
     data: pd.DataFrame,
     name: str,
     n_bootstraps: int | None,
@@ -275,13 +390,12 @@ def evaluate_level(
         level.support["n_clusters"] = data[config.cluster].nunique()
     bootstrap_metrics = []
     for metric in metrics:
-        scale = metric_scale(metric)
-        score = metric_value(metric, data) if len(data) else float("nan")
+        score = metric.value(data) if len(data) else float("nan")
         level.update(metric.name, metric.label, score)
         result = level.metrics[metric.name]
-        result.direction = getattr(metric, "direction", None)
-        result.parameters = metric_parameters(metric)
-        counts = binomial_counts(metric, data)
+        result.direction = metric.direction
+        result.parameters = metric.result_parameters()
+        counts = metric.binomial_counts(data)
         result.denominator = counts[1] if counts is not None else None
         if not np.isfinite(score):
             result.status = _estimate_status(score)
@@ -289,20 +403,9 @@ def evaluate_level(
             continue
         if n_bootstraps is None or not metric.ci_eligible:
             continue
-        if (
-            counts is not None
-            and config.method == "auto"
-            and config.resampling == "iid"
-        ):
-            if config.rate_interval == "exact":
-                ci = binomtest(*counts).proportion_ci(
-                    confidence_level=config.confidence_level, method="exact"
-                )
-                lower, upper = float(ci.low), float(ci.high)
-                result.interval_method = "clopper_pearson"
-            else:
-                lower, upper = wilson_interval(*counts, config.confidence_level)
-                result.interval_method = "wilson"
+        if counts is not None and _analytic_allowed(config):
+            lower, upper, result.interval_method = rate_interval(*counts, config)
+            scale = metric.scale
             result.interval = (
                 (lower, upper) if scale == 1.0 else (lower * scale, upper * scale)
             )
@@ -313,9 +416,7 @@ def evaluate_level(
 
         def evaluate(idx: np.ndarray) -> dict[str, float]:
             boot = data.iloc[idx].copy()
-            return {
-                metric.name: metric_value(metric, boot) for metric in bootstrap_metrics
-            }
+            return {metric.name: metric.value(boot) for metric in bootstrap_metrics}
 
         summarize_resamples(
             {metric.name: level.metrics[metric.name] for metric in bootstrap_metrics},
@@ -326,7 +427,7 @@ def evaluate_level(
 
 
 def evaluate_feature(
-    metrics: list[AuditorMetric],
+    metrics: Sequence[MetricInfo],
     data: pd.DataFrame,
     feature: AuditorFeature,
     n_bootstraps: Optional[int],
@@ -389,8 +490,7 @@ def _error_point_estimates(
     analytic = (
         n_bootstraps is not None
         and metric.ci_eligible
-        and config.method == "auto"
-        and config.resampling == "iid"
+        and _analytic_allowed(config)
         and type(metric) is OddsRatio
     )
     resampled = n_bootstraps is not None and metric.ci_eligible and not analytic
@@ -419,13 +519,10 @@ def _error_point_estimates(
             if np.isnan(estimate):
                 lm.interval_status = "undefined_estimate"
             elif analytic:
-                a, b = group_count, count - group_count
                 c = len(group) - group_count
-                d = len(full) - count - c
-                ci = odds_ratio(
-                    [[a, b], [c, d]], kind="conditional"
-                ).confidence_interval(confidence_level=config.confidence_level)
-                lm.interval = float(ci.low), float(ci.high)
+                lm.interval = odds_ratio_interval(
+                    group_count, count - group_count, c, len(full) - count - c, config
+                )
                 lm.interval_method = "conditional_exact"
                 lm.interval_status = "ok"
             elif resampled:

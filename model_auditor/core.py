@@ -14,6 +14,7 @@ from collections.abc import Mapping as _Mapping
 from collections.abc import Sequence as _Sequence
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
+from functools import cached_property
 from graphlib import CycleError, TopologicalSorter
 from importlib.metadata import version
 from types import MappingProxyType
@@ -33,11 +34,12 @@ from model_auditor._comparisons import (
     resolve_tests,
 )
 from model_auditor._evaluation import (
+    MetricInfo,
+    describe_metric,
     evaluate_error_features,
     evaluate_feature,
     evaluate_level,
-    metric_parameters,
-    metric_scale,
+    metric_dependencies,
     prepare_feature_levels,
     validate_n_bootstraps,
 )
@@ -86,18 +88,6 @@ _CONFUSION_INPUTS = frozenset(CONFUSION_GROUPS)
 _DECISION_INPUTS = frozenset({"_binary_pred", *_CONFUSION_INPUTS})
 _RESERVED_FEATURE_NAMES = frozenset({*_RESERVED_INPUT_NAMES, *_CONFUSION_INPUTS})
 _REFERENCE_PREFIX = "__reference_"
-
-
-def _input_dependencies(metric: AuditorMetric) -> list[str]:
-    """Return a metric's direct inputs plus any binomial interval columns."""
-    names = list(metric.inputs)
-    indicator = getattr(metric, "binomial_indicator", None)
-    if indicator is not None:
-        names.append(indicator)
-    columns = getattr(metric, "binomial_columns", None)
-    if columns is not None:
-        names.extend(columns)
-    return names
 
 
 def _cycle_message(error: CycleError) -> str:
@@ -172,6 +162,16 @@ class _Prepared:
     plan: _InputPlan
     n_bootstraps: Optional[int]
     cohort: Optional[str]
+    configured: tuple[AuditorMetric, ...]
+
+    @cached_property
+    def metrics(self) -> tuple[MetricInfo, ...]:
+        """The configured metrics, validated and read once for this call.
+
+        Read first when metadata is built, so a metric changed after
+        set_metrics() fails at the same point as before this reader existed.
+        """
+        return tuple(describe_metric(metric) for metric in self.configured)
 
     @property
     def label(self) -> str:
@@ -210,8 +210,8 @@ class Auditor:
             instances are shared with the caller.
 
     Raises:
-        ValueError: Invalid feature names, duplicate metric names, or an outcome
-            supplied without data.
+        ValueError: Invalid feature names, metrics that set_metrics() rejects, or
+            an outcome supplied without data.
         KeyError: The supplied outcome column is absent from data.
 
     Example:
@@ -362,16 +362,18 @@ class Auditor:
                 allowed here but metric evaluation and comparisons require a metric.
 
         Raises:
-            ValueError: Metric names are duplicated, including parameterized metrics
-                whose names collide, or a metric's optional scale is not a finite
-                positive number."""
-        names = [metric.name for metric in metrics]
+            ValueError: A metric is a class rather than an instance; its name or
+                label is not a string, inputs is not a list of strings, ci_eligible
+                is not a bool or data_call is not callable; its optional scale is
+                not a finite positive number; its binomial_columns or
+                binomial_indicator is malformed; or metric names are duplicated,
+                including parameterized metrics whose names collide."""
+        infos = [describe_metric(metric) for metric in metrics]
+        names = [info.name for info in infos]
         if len(names) != len(set(names)):
             raise ValueError(
                 "Metric names must be unique; duplicate names overwrite results."
             )
-        for metric in metrics:
-            metric_scale(metric)
         self.metrics = list(metrics)
 
     def register_metric_input(
@@ -487,7 +489,7 @@ class Auditor:
         registered = self._registered_inputs
         columns = set() if self.data is None else set(self.data.columns)
         pending = sorted(
-            {name for metric in self.metrics for name in _input_dependencies(metric)}
+            {name for metric in self.metrics for name in metric_dependencies(metric)}
         )
         seen: set[str] = set()
         providers: dict[str, AuditorMetricInput] = {}
@@ -545,10 +547,10 @@ class Auditor:
                 {
                     "name": metric.name,
                     "label": metric.label,
-                    "parameters": metric_parameters(metric),
-                    "alias_of": getattr(metric, "alias_of", None),
+                    "parameters": metric.result_parameters(),
+                    "alias_of": metric.alias_of,
                 }
-                for metric in self.metrics
+                for metric in prepared.metrics
             ],
             "score": prepared.score.name,
             "threshold": asdict(threshold)
@@ -678,7 +680,7 @@ class Auditor:
             for feature in pbar:
                 pbar.set_postfix({"name": feature.name})
                 score_eval.features[feature.name] = evaluate_feature(
-                    self.metrics,
+                    prepared.metrics,
                     prepared.data,
                     feature,
                     n_bootstraps,
@@ -846,14 +848,23 @@ class Auditor:
             bins=bins,
             estimand="binary_probability_calibration",
         )
-        metrics = [BrierScore(), LogLoss(), CalibrationIntercept(), CalibrationSlope()]
+        metrics = [
+            describe_metric(metric)
+            for metric in (
+                BrierScore(),
+                LogLoss(),
+                CalibrationIntercept(),
+                CalibrationSlope(),
+            )
+        ]
         metadata["metrics"] = [
-            {"name": metric.name, "parameters": getattr(metric, "parameters", {})}
-            for metric in metrics
+            {"name": info.name, "parameters": info.result_parameters()}
+            for info in metrics
         ]
         summary.metadata = deepcopy(metadata)
         rows = []
         edges = np.linspace(0, 1, bins + 1)
+        prevalence = [describe_metric(Prevalence())]
         for feature in features.values():
             summary.features[feature.name] = evaluate_feature(
                 metrics, data, feature, n_bootstraps, config
@@ -866,7 +877,7 @@ class Auditor:
                 for i in range(bins):
                     subset = group.iloc[np.flatnonzero(indices == i)]
                     level = evaluate_level(
-                        [Prevalence()], subset, str(i), n_bootstraps, config
+                        prevalence, subset, str(i), n_bootstraps, config
                     )
                     metric = level.metrics["prevalence"]
                     rows.append(
@@ -1117,7 +1128,7 @@ class Auditor:
             result.features[feature.name] = evaluate_paired_feature(
                 paired,
                 feature,
-                self.metrics,
+                prepared.metrics,
                 tests,
                 contrast,
                 n_bootstraps,
@@ -1221,7 +1232,7 @@ class Auditor:
             self.features[feature],
             reference,
             len(prepared.data),
-            self.metrics,
+            prepared.metrics,
             tests,
             contrast,
             n_bootstraps,
@@ -1684,5 +1695,6 @@ class Auditor:
             plan=plan,
             n_bootstraps=n_bootstraps,
             cohort=cohort,
+            configured=tuple(self.metrics),
         )
         return prepared.with_inputs() if apply_inputs else prepared
