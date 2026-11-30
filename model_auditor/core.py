@@ -32,10 +32,9 @@ from model_auditor._calibration import (
     net_benefit,
 )
 from model_auditor._comparisons import (
-    HypothesisSpec,
+    HypothesisPlan,
     evaluate_group_contrasts,
     evaluate_paired_feature,
-    hypothesis_metadata,
     resolve_tests,
 )
 from model_auditor._evaluation import (
@@ -1020,7 +1019,7 @@ class Auditor:
             ...     "sensitivity"
             ... ].hypothesis.decision
             'reject_null'"""
-        tests = self._comparison_setup(
+        hypothesis = self._comparison_setup(
             contrast,
             n_bootstraps,
             test,
@@ -1050,7 +1049,7 @@ class Auditor:
         result = self._comparison_result(
             prepared,
             f"{score_name} vs {reference_score}",
-            tests,
+            hypothesis,
             margin,
             boundary,
             reference_score=reference_score,
@@ -1073,7 +1072,7 @@ class Auditor:
                 paired,
                 feature,
                 prepared.metrics,
-                tests,
+                hypothesis,
                 contrast,
                 n_bootstraps,
                 prepared.config,
@@ -1139,7 +1138,7 @@ class Auditor:
             Intervals, tests and their limits are as in compare_scores(). FPR/FNR
             contrasts compare class-conditional rates, without implying causal
             fairness."""
-        tests = self._comparison_setup(
+        hypothesis = self._comparison_setup(
             contrast,
             n_bootstraps,
             test,
@@ -1163,7 +1162,7 @@ class Auditor:
         result = self._comparison_result(
             prepared,
             f"{feature} vs {reference}",
-            tests,
+            hypothesis,
             margin,
             boundary,
             reference_level=reference,
@@ -1177,7 +1176,7 @@ class Auditor:
             reference,
             len(prepared.data),
             prepared.metrics,
-            tests,
+            hypothesis,
             contrast,
             n_bootstraps,
             prepared.config,
@@ -1399,7 +1398,7 @@ class Auditor:
         boundary: Any,
         alpha: Optional[float],
         direction: Optional[_Mapping[str, str]],
-    ) -> dict[str, HypothesisSpec]:
+    ) -> Optional[HypothesisPlan]:
         """Check the contrast and metrics, then validate the test arguments."""
         if contrast not in {"difference", "ratio"} or not self.metrics:
             raise ValueError("Choose difference or ratio and configure metrics first.")
@@ -1420,7 +1419,7 @@ class Auditor:
         self,
         prepared: _Prepared,
         label: str,
-        tests: _Mapping[str, HypothesisSpec],
+        hypothesis: Optional[HypothesisPlan],
         margin: Any,
         boundary: Any,
         **metadata: Any,
@@ -1429,10 +1428,8 @@ class Auditor:
         result = ScoreEvaluation(prepared.score.name, label)
         result.metadata = self._metadata(prepared)
         result.metadata.update(metadata)
-        if tests:
-            result.metadata["hypothesis_test"] = hypothesis_metadata(
-                tests, margin, boundary
-            )
+        if hypothesis is not None:
+            result.metadata["hypothesis_test"] = hypothesis.metadata(margin, boundary)
         return result
 
     def _reference_predictions(

@@ -22,10 +22,16 @@ from model_auditor.schemas import (
     LevelMetric,
 )
 
+_Statistic = Callable[[np.ndarray], Mapping[Hashable, float]]
+"""Maps one resample's row positions to named statistic values."""
+
+ErrorFeatureResult = tuple[FeatureEvaluation, dict[str, int]]
+"""One feature's evaluation for one confusion group, and its rows per level."""
+
 
 def prepare_feature_levels(
     data: pd.DataFrame, feature: str, missing: str = "exclude"
-) -> tuple[pd.DataFrame, list[str] | None]:
+) -> tuple[pd.DataFrame, Optional[list[str]]]:
     """Preserve declared order and reject ambiguous display identities."""
     values = data[feature]
     categorical = isinstance(values.dtype, pd.CategoricalDtype)
@@ -65,7 +71,7 @@ def _level_counts(data: pd.DataFrame, feature: str) -> dict[str, int]:
     }
 
 
-def validate_n_bootstraps(n_bootstraps: int | None) -> None:
+def validate_n_bootstraps(n_bootstraps: Optional[int]) -> None:
     if n_bootstraps is not None and (
         isinstance(n_bootstraps, (bool, np.bool_))
         or not isinstance(n_bootstraps, (int, np.integer))
@@ -144,7 +150,7 @@ class MetricInfo:
             parameters["scale"] = self.scale
         return parameters
 
-    def binomial_counts(self, data: pd.DataFrame) -> tuple[int, int] | None:
+    def binomial_counts(self, data: pd.DataFrame) -> Optional[tuple[int, int]]:
         """Successes and trials for an analytic rate interval, or None."""
         if self.binomial_columns is not None:
             success, failure = self.binomial_columns
@@ -350,15 +356,12 @@ def make_index_sampler(
     return draw
 
 
-_Statistic = Callable[[np.ndarray], Mapping[Hashable, float]]
-
-
 def resample_statistics(
     data: pd.DataFrame,
     config: InferenceConfig,
     n_bootstraps: int,
     evaluate: _Statistic,
-) -> dict[Hashable, np.ndarray] | None:
+) -> Optional[dict[Hashable, np.ndarray]]:
     """Draw ``n_bootstraps`` row-position sets once and evaluate every statistic.
 
     ``evaluate`` maps drawn positions in ``data`` to ``{key: value}``. Returns
@@ -378,7 +381,7 @@ def resample_statistics(
 
 def summarize_resamples(
     results: Mapping[Hashable, LevelMetric],
-    samples: Mapping[Hashable, np.ndarray] | None,
+    samples: Optional[Mapping[Hashable, np.ndarray]],
     config: InferenceConfig,
     *,
     allow_degenerate: bool = False,
@@ -425,7 +428,7 @@ def evaluate_level(
     metrics: Sequence[MetricInfo],
     data: pd.DataFrame,
     name: str,
-    n_bootstraps: int | None,
+    n_bootstraps: Optional[int],
     config: InferenceConfig,
 ) -> LevelEvaluation:
     level = LevelEvaluation(name=name, support=support_counts(data))
@@ -474,9 +477,12 @@ def evaluate_feature(
     data: pd.DataFrame,
     feature: AuditorFeature,
     n_bootstraps: Optional[int],
-    inference: InferenceConfig | None = None,
+    config: InferenceConfig,
 ) -> FeatureEvaluation:
-    config = inference or InferenceConfig()
+    """Evaluate ``metrics`` for every level of one feature.
+
+    Declared categories with no rows get undefined placeholder levels.
+    """
     feature_data, categories = prepare_feature_levels(
         data, feature.name, config.missing
     )
@@ -498,10 +504,6 @@ def evaluate_feature(
             for name in categories
         }
     return result
-
-
-ErrorFeatureResult = tuple[FeatureEvaluation, dict[str, int]]
-"""One feature's evaluation for one confusion group, and its rows per level."""
 
 
 def _estimate_status(score: float) -> str:
@@ -617,13 +619,9 @@ def evaluate_error_features(
     n_bootstraps: Optional[int],
     config: InferenceConfig,
 ) -> dict[str, dict[str, ErrorFeatureResult]]:
-    """Confusion-membership enrichment versus rest, not conditional error rates.
+    """Implement Auditor.evaluate_errors(), which documents the estimand.
 
-    Evaluates every confusion group in ``CONFUSION_GROUPS`` for every feature. Point
-    estimates always use the original table. IID auto inference uses a
-    conditional exact interval for the population OR with the sample OR as the
-    reported point estimate. Other designs use diagnosed percentile resampling.
-
+    Evaluates every confusion group in ``CONFUSION_GROUPS`` for every feature.
     Features that keep the same rows after their missing-value policy share
     one set of ``n_bootstraps`` resamples, used by all of their groups. Each
     feature with different rows draws its own set from a fresh generator, so
