@@ -14,11 +14,19 @@ from model_auditor.metrics import (
     FPR,
     TNR,
     TPR,
+    AveragePrecision,
+    BrierScore,
+    CalibrationIntercept,
+    CalibrationSlope,
+    ExpectedCost,
     F1Score,
     FBetaScore,
+    LogLoss,
     MatthewsCorrelationCoefficient,
     Precision,
+    Prevalence,
     Recall,
+    SelectionRate,
     Sensitivity,
     Specificity,
     nData,
@@ -29,6 +37,7 @@ from model_auditor.metrics import (
     nTN,
     nTP,
 )
+from tests.helpers import auditor, overall
 
 TRUTH = np.array([1, 1, 1, 1, 1, 0, 0, 0, 0, 0], dtype=float)
 PRED_BINARY = np.array([1, 1, 1, 0, 0, 1, 0, 0, 0, 0], dtype=float)
@@ -156,3 +165,66 @@ def test_mcc_avoids_integer_overflow_for_large_counts():
         {"tp": [80_000], "tn": [80_000], "fp": [20_000], "fn": [20_000]}
     )
     assert MatthewsCorrelationCoefficient().data_call(data) == pytest.approx(0.6)
+
+
+ALIASES = [
+    (Recall, Sensitivity),
+    (TPR, Sensitivity),
+    (TNR, Specificity),
+    (AUPRC, AveragePrecision),
+]
+
+
+@pytest.mark.parametrize(("alias", "canonical"), ALIASES)
+def test_aliases_share_everything_but_name_and_label(alias, canonical):
+    assert issubclass(alias, canonical)
+    assert alias.alias_of == canonical.name
+    assert not hasattr(canonical, "alias_of")
+    shared = ["inputs", "ci_eligible", "direction", "binomial_columns", "parameters"]
+    for attribute in shared:
+        assert getattr(alias, attribute, None) == getattr(canonical, attribute, None)
+    assert (alias.name, alias.label) != (canonical.name, canonical.label)
+
+
+@pytest.mark.parametrize(
+    ("metric", "parent"),
+    [
+        (LogLoss, BrierScore),
+        (CalibrationIntercept, BrierScore),
+        (CalibrationSlope, CalibrationIntercept),
+        (SelectionRate, Prevalence),
+        (AveragePrecision, AUPRC),
+    ],
+)
+def test_distinct_metrics_do_not_inherit_configuration(metric, parent):
+    assert not issubclass(metric, parent)
+
+
+def test_alias_is_recorded_in_result_metadata():
+    df = pd.DataFrame({"y": [1, 1, 0, 0], "s": [0.9, 0.2, 0.7, 0.1]})
+    a = auditor(df, metrics=[Sensitivity(), Recall(), AUPRC()])
+    result = a.evaluate_metrics("s", n_bootstraps=None)
+    aliases = {m["name"]: m["alias_of"] for m in result.metadata["metrics"]}
+    assert aliases == {
+        "sensitivity": None,
+        "recall": "sensitivity",
+        "auprc": "average_precision",
+    }
+
+
+def test_expected_cost_accepts_name_and_label():
+    default = ExpectedCost()
+    assert (default.name, default.label) == ("expected_cost", "Expected cost")
+    fn_heavy = ExpectedCost(1, 5, name="cost_fn5", label="Cost (FN x5)")
+    fp_heavy = ExpectedCost(5, 1, name="cost_fp5")
+    assert (fn_heavy.name, fn_heavy.label) == ("cost_fn5", "Cost (FN x5)")
+    assert fp_heavy.label == "Expected cost"
+
+    df = pd.DataFrame({"y": [1, 1, 0, 0], "s": [0.9, 0.2, 0.7, 0.1]})
+    result = auditor(df, metrics=[fn_heavy, fp_heavy]).evaluate_metrics(
+        "s", n_bootstraps=None
+    )
+    # One FN and one FP over four rows.
+    assert overall(result, "cost_fn5").score == pytest.approx((1 + 5) / 4)
+    assert overall(result, "cost_fp5").score == pytest.approx((5 + 1) / 4)
+    assert overall(result, "cost_fn5").label == "Cost (FN x5)"

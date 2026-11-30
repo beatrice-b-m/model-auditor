@@ -764,7 +764,7 @@ class ScoreEvaluation:
             Evaluations normally place "overall" first, then registered features;
             group comparisons contain only the requested feature.
         metadata: Provenance mapping, new empty dict by default. Evaluation records
-            version, metric parameters, threshold, outcome mapping, cohort, inference
+            version, metric parameters and aliases, threshold, outcome mapping, cohort, inference
             and estimand. Supplied dictionaries are retained by reference.
 
     Notes:
