@@ -1,28 +1,14 @@
 """Error metrics for confusion-matrix group analysis.
 
-Defines the AuditorErrorMetric protocol and built-in implementations.
-Currently provides OddsRatio, which quantifies how over- or under-represented
-each feature level is within a given confusion-matrix group (TP, TN, FP, or FN)
-relative to all other levels combined.
+Defines the AuditorErrorMetric protocol and OddsRatio, the default metric of
+Auditor.evaluate_errors(), which measures how over- or under-represented each
+feature level is within a confusion-matrix group (TP, TN, FP or FN) relative to
+all other levels combined.
 
-Example::
-
-    from model_auditor.error_metrics import OddsRatio
-
-    # OddsRatio is the default metric used by Auditor.evaluate_errors().
-    # To implement a custom error metric, follow the AuditorErrorMetric protocol:
-
-    class MyErrorMetric:
-        name = "my_metric"
-        label = "My Metric"
-        ci_eligible = True
-
-        def compute(
-            self, group_count: int, group_total: int,
-            full_count: int, full_total: int
-        ) -> float:
-            ...
-"""
+Example:
+    >>> from model_auditor.error_metrics import OddsRatio
+    >>> OddsRatio().compute(group_count=2, group_total=3, full_count=4, full_total=10)
+    5.0"""
 
 from typing import Protocol, runtime_checkable
 
@@ -68,11 +54,11 @@ class AuditorErrorMetric(Protocol):
         raise NotImplementedError
 
 
-class OddsRatio:
+class OddsRatio(AuditorErrorMetric):
     """Canonical 2x2 odds ratio: odds(level in group) / odds(non-level in group).
 
     Compares how likely a feature level is to fall in a confusion-matrix group
-    relative to all other levels combined.  Given a 2x2 contingency table:
+    relative to all other levels combined. Given a 2x2 contingency table:
 
         +-----------+------------+-------------+
         |           |  In group  | Not in group|
@@ -106,6 +92,9 @@ class OddsRatio:
         - b == 0 (all level rows are in group) → OR = +inf.
         - c == 0 (no non-level rows in group) and a > 0 → OR = +inf.
         - a == 0 and b > 0 and c > 0 → OR = 0.0 (level absent from group).
+
+    compute() does not validate that the counts form a coherent nonnegative
+    table and applies no continuity correction.
     """
 
     name: str = "odds_ratio"
@@ -119,20 +108,6 @@ class OddsRatio:
         full_count: int,
         full_total: int,
     ) -> float:
-        """Compute the canonical 2x2 odds ratio.
-
-        Args:
-            group_count: Rows in the confusion group belonging to this level.
-            group_total: Total rows in the confusion group.
-            full_count: Rows in the full dataset belonging to this level.
-            full_total: Total rows in the full dataset.
-
-        Returns:
-            Nonnegative odds ratio, NaN for a zero population/comparator or 0/0,
-            or positive infinity for a positive numerator over zero denominator.
-            Counts must describe a coherent nonnegative 2x2 table; this method
-            does not validate them. No continuity correction is applied.
-        """
         # Declared-but-unobserved level: no 2x2 table can be formed.
         if full_count == 0:
             return float("nan")
