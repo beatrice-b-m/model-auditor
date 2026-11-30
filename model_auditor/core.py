@@ -192,6 +192,15 @@ class Auditor:
     conditional on supplied predictions and policies; they do not account for model
     fitting, threshold selection, or multiple comparisons.
 
+    Every subgroup analysis shares this contract. Results hold a synthetic
+    "overall" feature first, then registered features in registration order.
+    Categorical levels keep declared order, with NaN placeholders for unobserved
+    categories; other levels sort as strings. Missing feature values follow
+    InferenceConfig.missing (exclusion by default), recorded per feature. Input
+    data is never mutated. Undefined metrics are NaN, not zero. Invalid
+    bootstrap counts, empty data, missing columns, nonfinite scores, nonbinary or
+    missing truth, invalid thresholds and missing cluster IDs raise ValueError.
+
     Args:
         data: Optional DataFrame, copied using pandas ``copy()``. Default None.
             Object-valued cells are not recursively copied. Evaluation requires
@@ -625,38 +634,30 @@ class Auditor:
 
         Args:
             score_name: Name of the score column to evaluate.
-            threshold: Scalar threshold or conditional threshold specification for
-                binarizing scores. If None, uses the threshold defined in the
-                AuditorScore object.
+            threshold: Scalar threshold or ConditionalThreshold for binarizing
+                scores; None (default) uses the score's registered threshold.
+                Required when a metric needs decisions.
             n_bootstraps: Positive resample count, default 1000. None disables all
                 intervals, including analytic ones. IID auto rate/OR intervals use
                 analytic methods without consuming this resample count.
-
-            inference: None (default) uses InferenceConfig(). Interval method, confidence level, seed, resampling unit,
-                and missing-feature policy. Intervals are pointwise and condition
-                on fixed predictions and thresholds; no selection correction.
-            cohort: Optional evaluation-cohort identifier (default None) saved with provenance.
+            inference: InferenceConfig for the interval method, confidence level,
+                seed, resampling unit and missing-feature policy; None (default)
+                uses InferenceConfig(). Intervals condition on fixed predictions
+                and thresholds, with no selection correction.
+            cohort: Optional evaluation-cohort identifier saved with provenance;
+                default None.
 
         Returns:
             ScoreEvaluation object containing metrics for all features and levels.
 
         Raises:
-            ValueError: If no data has been added with .add_data() first.
-            ValueError: If no outcome has been defined with .add_outcome() first.
-            ValueError: If no metrics have been defined with .set_metrics() first.
-            ValueError: If score_name is not found in the registered scores.
-            ValueError: If a required decision threshold is not configured.
-            ValueError: If error_metric is a class or has a malformed name, label,
-                ci_eligible, compute or exact_interval.
+            ValueError: No data, outcome or metrics; an unregistered score_name; a
+                missing required threshold; or any input the Auditor contract
+                rejects.
 
         Notes:
-            Results include synthetic "overall" first, followed by registered features.
-            Categorical levels retain declared order and unobserved NaN placeholders;
-            other levels are sorted as strings. Missing features default to exclusion,
-            recorded per feature. Input data is not mutated. Invalid bootstrap counts,
-            empty data, missing columns, nonfinite scores, nonbinary/missing truth,
-            invalid thresholds or cluster IDs raise ValueError. Undefined metrics are
-            NaN, not zero. See InferenceConfig for bootstrap failure diagnostics.
+            Follows the result and validation contract in the Auditor class
+            docstring. See InferenceConfig for bootstrap failure diagnostics.
             A tqdm feature progress bar is displayed during evaluation."""
         if not self.metrics:
             raise ValueError(
@@ -714,17 +715,11 @@ class Auditor:
 
         Args:
             score_name: Name of the score column to evaluate.
-            threshold: Scalar threshold or conditional threshold specification for
-                binarizing scores. If None, uses the threshold defined in the
-                AuditorScore object.
-            n_bootstraps: Positive resample count, default 1000. None disables all
-                intervals, including analytic ones; auto analytic methods need no
+            threshold: As in evaluate_metrics(); a threshold is always required.
+            n_bootstraps: As in evaluate_metrics(); auto analytic intervals need no
                 resampling.
-
-            inference: None (default) uses InferenceConfig(). Interval method, confidence level, seed, resampling unit,
-                and missing-feature policy. Intervals are pointwise and condition
-                on fixed predictions and thresholds; no selection correction.
-            cohort: Optional evaluation-cohort identifier (default None) saved with provenance.
+            inference: As in evaluate_metrics().
+            cohort: As in evaluate_metrics().
             error_metric: Optional count-based enrichment metric instance
                 implementing AuditorErrorMetric; default None uses OddsRatio().
                 Its name, label, parameters and exact_interval are recorded in
@@ -734,21 +729,14 @@ class Auditor:
             ErrorEvaluation containing one ScoreEvaluation per confusion group.
 
         Raises:
-            ValueError: If no data has been added with .add_data() first.
-            ValueError: If no outcome has been defined with .add_outcome() first.
-            ValueError: If score_name is not found in the registered scores.
-            ValueError: If a required decision threshold is not configured.
-            ValueError: If error_metric is a class or has a malformed name, label,
-                ci_eligible, compute or exact_interval.
+            ValueError: No data or outcome; an unregistered score_name; no
+                threshold; an error_metric that is a class or has a malformed name,
+                label, ci_eligible, compute or exact_interval; or any input the
+                Auditor contract rejects.
 
         Notes:
-            Results include synthetic "overall" first, followed by registered features.
-            Categorical levels retain declared order and unobserved NaN placeholders;
-            other levels are sorted as strings. Missing features default to exclusion,
-            recorded per feature. Input data is not mutated. Invalid bootstrap counts,
-            empty data, missing columns, nonfinite scores, nonbinary/missing truth,
-            invalid thresholds or cluster IDs raise ValueError. Undefined metrics are
-            NaN, not zero. See InferenceConfig for bootstrap failure diagnostics."""
+            Follows the result and validation contract in the Auditor class
+            docstring. See InferenceConfig for bootstrap failure diagnostics."""
         metric = error_metric if error_metric is not None else OddsRatio()
         details = describe_error_metric(metric)
         prepared = self._prepare(
@@ -805,10 +793,10 @@ class Auditor:
             score_name: Registered score column with finite probabilities in [0, 1].
             bins: Positive integer number of equal-width bins; default 10. Bins are
                 left-closed and right-open except the final bin includes 1.
-            n_bootstraps: Positive resample count, default 1000; None disables all
-                intervals. IID auto frequency intervals use analytic rate intervals.
-            inference: Optional InferenceConfig; None uses its default policies.
-            cohort: Optional cohort identifier stored in metadata; default None.
+            n_bootstraps: As in evaluate_metrics(); IID auto bin frequencies use
+                analytic rate intervals.
+            inference: As in evaluate_metrics().
+            cohort: As in evaluate_metrics().
 
         Returns:
             CalibrationEvaluation with a bins DataFrame and a ScoreEvaluation summary,
@@ -823,8 +811,8 @@ class Auditor:
                 is still validated even though these metrics do not require one.
 
         Notes:
-            Data is not mutated. Includes overall and registered features. Missing
-            features follow inference.missing. Bin intervals concern observed frequency,
+            Follows the Auditor class contract for features and validation. Bin
+            intervals concern observed frequency,
             not uncertainty in mean predicted scores or simultaneous calibration bands.
             Intercept/slope fits can return NaN for boundary probabilities, missing
             classes or failed fits; slope also requires variation and no separation."""
@@ -1315,14 +1303,10 @@ class Auditor:
 
         Raises:
             ImportError: If matplotlib is not installed.
-            ValueError: If no data has been added with ``add_data()``.
-            ValueError: If no features have been configured with
-                ``add_feature()``.
-            ValueError: If ``score_name`` is not a registered score.
-            ValueError: If any name in ``feature_names`` is not a registered
-                feature.
-            ValueError: If a selected feature has no plottable levels after
-                null values are filtered out.
+            ValueError: No data or features; an unregistered ``score_name`` or
+                feature name; a selected feature with no plottable levels after
+                null values are filtered out; or, with split_classes, a missing
+                or nonbinary outcome.
         """
         from model_auditor.plotting.distributions import plot_score_distributions
 
