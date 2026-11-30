@@ -7,7 +7,7 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
-from model_auditor._evaluation import bootstrap_summary, make_sampler
+from model_auditor._evaluation import resample_statistics, summarize_resamples
 from model_auditor.metrics import AuditorMetric
 from model_auditor.schemas import HypothesisTestResult, InferenceConfig, LevelMetric
 
@@ -322,27 +322,21 @@ def evaluate_contrasts(
         elif n_bootstraps is not None and spec.resample:
             pending.append(key)
     samples: dict[Hashable, np.ndarray] = {}
-    if (
-        pending
-        and config.resampling == "cluster"
-        and data[config.cluster].nunique() < 2
-    ):
-        for key in pending:
-            results[key].interval_status = "insufficient_clusters"
-    elif pending:
+    if pending:
         assert n_bootstraps is not None
-        rng = np.random.default_rng(config.random_state)
-        sample = make_sampler(data, config)
-        draws: dict[Hashable, list] = {key: [] for key in pending}
-        for _ in range(n_bootstraps):
-            boot = prepare(sample(rng))
-            for key in pending:
-                draws[key].append(specs[key].statistic(boot))
-        for key in pending:
-            samples[key] = np.asarray(draws[key])
-            bootstrap_summary(
-                results[key], samples[key], config, allow_degenerate=identical
-            )
+
+        def evaluate(idx: np.ndarray) -> dict[Hashable, float]:
+            boot = prepare(data.iloc[idx].copy())
+            return {key: specs[key].statistic(boot) for key in pending}
+
+        drawn = resample_statistics(data, config, n_bootstraps, evaluate)
+        summarize_resamples(
+            {key: results[key] for key in pending},
+            drawn,
+            config,
+            allow_degenerate=identical,
+        )
+        samples = drawn or {}
     for key, spec in specs.items():
         if spec.test is not None:
             results[key].hypothesis = run_hypothesis(

@@ -1,6 +1,6 @@
 """Binary subgroup estimates and inference, independent of Auditor state."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Hashable, Mapping
 from copy import deepcopy
 from typing import Optional
 
@@ -20,7 +20,7 @@ from model_auditor.schemas import (
 )
 
 
-def _prepare_feature_data(
+def prepare_feature_levels(
     data: pd.DataFrame, feature: str, missing: str = "exclude"
 ) -> tuple[pd.DataFrame, list[str] | None]:
     """Preserve declared order and reject ambiguous display identities."""
@@ -161,15 +161,10 @@ def make_index_sampler(
     Each call of the returned function draws shared row positions, whole
     clusters, or truth-stratified observations from ``rng`` and returns their
     positions in ``data``. Group order and generator calls are fixed, so a
-    seeded generator gives the same draws as regrouping on every call.
-
-    Raises:
-        ValueError: Cluster resampling with a missing cluster column or
-            missing cluster IDs.
+    seeded generator gives the same draws as regrouping on every call. The
+    Auditor has already checked that cluster IDs exist and are not missing.
     """
     if config.resampling == "cluster":
-        if config.cluster not in data or data[config.cluster].isna().any():
-            raise ValueError("Cluster IDs must exist and have no missing values.")
         clusters = list(
             data.groupby(config.cluster, sort=False, observed=True).indices.values()
         )
@@ -196,24 +191,47 @@ def make_index_sampler(
     return draw
 
 
-def make_sampler(
-    data: pd.DataFrame, config: InferenceConfig
-) -> Callable[[np.random.Generator], pd.DataFrame]:
-    """Build a resampler for ``data`` that groups rows once, not on every draw.
+_Statistic = Callable[[np.ndarray], Mapping[Hashable, float]]
 
-    Each call of the returned function takes the positions drawn by
-    ``make_index_sampler`` and returns those rows as a new DataFrame.
 
-    Raises:
-        ValueError: Cluster resampling with a missing cluster column or
-            missing cluster IDs.
+def resample_statistics(
+    data: pd.DataFrame,
+    config: InferenceConfig,
+    n_bootstraps: int,
+    evaluate: _Statistic,
+) -> dict[Hashable, np.ndarray] | None:
+    """Draw ``n_bootstraps`` row-position sets once and evaluate every statistic.
+
+    ``evaluate`` maps drawn positions in ``data`` to ``{key: value}``. Returns
+    ``{key: values}`` in draw order, or None when cluster resampling has fewer
+    than two clusters. Each call starts a fresh seeded generator.
     """
-    positions = make_index_sampler(data, config)
+    if config.resampling == "cluster" and data[config.cluster].nunique() < 2:
+        return None
+    rng = np.random.default_rng(config.random_state)
+    sample = make_index_sampler(data, config)
+    draws: dict[Hashable, list[float]] = {}
+    for _ in range(n_bootstraps):
+        for key, value in evaluate(sample(rng)).items():
+            draws.setdefault(key, []).append(value)
+    return {key: np.asarray(values) for key, values in draws.items()}
 
-    def draw(rng: np.random.Generator) -> pd.DataFrame:
-        return data.iloc[positions(rng)].copy()
 
-    return draw
+def summarize_resamples(
+    results: Mapping[Hashable, LevelMetric],
+    samples: Mapping[Hashable, np.ndarray] | None,
+    config: InferenceConfig,
+    *,
+    allow_degenerate: bool = False,
+) -> None:
+    """Record percentile intervals, or insufficient clusters when not drawn."""
+    for key, result in results.items():
+        if samples is None:
+            result.interval_status = "insufficient_clusters"
+        else:
+            bootstrap_summary(
+                result, samples[key], config, allow_degenerate=allow_degenerate
+            )
 
 
 def bootstrap_summary(
@@ -291,21 +309,18 @@ def evaluate_level(
         else:
             bootstrap_metrics.append(metric)
     if bootstrap_metrics:
-        if config.resampling == "cluster" and data[config.cluster].nunique() < 2:
-            for metric in bootstrap_metrics:
-                level.metrics[metric.name].interval_status = "insufficient_clusters"
-            return level
-        rng = np.random.default_rng(config.random_state)
-        sample = make_sampler(data, config)
-        samples = {metric.name: [] for metric in bootstrap_metrics}
-        for _ in range(n_bootstraps):
-            boot = sample(rng)
-            for metric in bootstrap_metrics:
-                samples[metric.name].append(metric_value(metric, boot))
-        for metric in bootstrap_metrics:
-            bootstrap_summary(
-                level.metrics[metric.name], np.asarray(samples[metric.name]), config
-            )
+
+        def evaluate(idx: np.ndarray) -> dict[str, float]:
+            boot = data.iloc[idx].copy()
+            return {
+                metric.name: metric_value(metric, boot) for metric in bootstrap_metrics
+            }
+
+        summarize_resamples(
+            {metric.name: level.metrics[metric.name] for metric in bootstrap_metrics},
+            resample_statistics(data, config, n_bootstraps, evaluate),
+            config,
+        )
     return level
 
 
@@ -317,7 +332,9 @@ def evaluate_feature(
     inference: InferenceConfig | None = None,
 ) -> FeatureEvaluation:
     config = inference or InferenceConfig()
-    feature_data, categories = _prepare_feature_data(data, feature.name, config.missing)
+    feature_data, categories = prepare_feature_levels(
+        data, feature.name, config.missing
+    )
     result = FeatureEvaluation(
         name=feature.name,
         label=feature.label or feature.name,
@@ -430,61 +447,40 @@ def _error_point_estimates(
     return out, pending
 
 
-class _PendingErrorFeature:
-    """One feature's resampling state: level codes and pending sample lists."""
+def _error_resample_statistic(
+    full: pd.DataFrame,
+    feature: str,
+    levels: list[str],
+    out: ErrorFeatureResult,
+    pending: dict[str, list[str]],
+    metric: AuditorErrorMetric,
+) -> tuple[dict[Hashable, LevelMetric], _Statistic]:
+    """Pending results and an integer-count statistic for one feature's groups."""
+    codes = pd.Categorical(full[feature].astype(str), categories=levels).codes
+    position = {name: i for i, name in enumerate(levels)}
+    members = {group_col: full[group_col].to_numpy() == 1 for group_col in pending}
+    results: dict[Hashable, LevelMetric] = {
+        (feature, group_col, name): out[group_col][0].levels[name].metrics[metric.name]
+        for group_col, names in pending.items()
+        for name in names
+    }
 
-    def __init__(
-        self,
-        full: pd.DataFrame,
-        feature: str,
-        levels: list[str],
-        out: ErrorFeatureResult,
-        pending: dict[str, list[str]],
-    ) -> None:
-        self.out = out
-        self.pending = pending
-        self.n_levels = len(levels)
-        self.position = {name: i for i, name in enumerate(levels)}
-        self.codes = pd.Categorical(full[feature].astype(str), categories=levels).codes
-        self.members = {
-            group_col: full[group_col].to_numpy() == 1 for group_col in pending
-        }
-        self.samples = {
-            group_col: {name: [] for name in names}
-            for group_col, names in pending.items()
-        }
-
-    def add(self, idx: np.ndarray, metric: AuditorErrorMetric) -> None:
-        """Count one resample with integer arrays and record every pending OR."""
-        boot_codes = self.codes[idx]
-        counts = np.bincount(boot_codes, minlength=self.n_levels)
-        for group_col, names in self.pending.items():
-            in_group = self.members[group_col][idx]
-            group_counts = np.bincount(boot_codes[in_group], minlength=self.n_levels)
+    def evaluate(idx: np.ndarray) -> dict[Hashable, float]:
+        boot_codes = codes[idx]
+        counts = np.bincount(boot_codes, minlength=len(levels))
+        values: dict[Hashable, float] = {}
+        for group_col, names in pending.items():
+            in_group = members[group_col][idx]
+            group_counts = np.bincount(boot_codes[in_group], minlength=len(levels))
             group_n = int(in_group.sum())
             for name in names:
-                i = self.position[name]
-                self.samples[group_col][name].append(
-                    metric.compute(
-                        int(group_counts[i]), group_n, int(counts[i]), len(idx)
-                    )
+                i = position[name]
+                values[feature, group_col, name] = metric.compute(
+                    int(group_counts[i]), group_n, int(counts[i]), len(idx)
                 )
+        return values
 
-    def summarize(self, metric: AuditorErrorMetric, config: InferenceConfig) -> None:
-        for group_col, names in self.pending.items():
-            for name in names:
-                bootstrap_summary(
-                    self.out[group_col][0].levels[name].metrics[metric.name],
-                    np.asarray(self.samples[group_col][name]),
-                    config,
-                )
-
-    def mark(self, metric: AuditorErrorMetric, status: str) -> None:
-        for group_col, names in self.pending.items():
-            for name in names:
-                self.out[group_col][0].levels[name].metrics[
-                    metric.name
-                ].interval_status = status
+    return results, evaluate
 
 
 def evaluate_error_features(
@@ -514,9 +510,12 @@ def evaluate_error_features(
     config = inference or InferenceConfig()
     results: dict[str, ErrorFeatureResult] = {}
     # Keyed by the rows each feature keeps; insertion order is first use.
-    shared: dict[bytes, tuple[pd.DataFrame, list[_PendingErrorFeature]]] = {}
+    shared: dict[
+        bytes,
+        tuple[pd.DataFrame, dict[Hashable, LevelMetric], list[_Statistic]],
+    ] = {}
     for feature in features:
-        full, categories = _prepare_feature_data(data, feature.name, config.missing)
+        full, categories = prepare_feature_levels(data, feature.name, config.missing)
         levels = (
             categories
             if categories is not None
@@ -541,19 +540,27 @@ def evaluate_error_features(
             if config.missing == "exclude"
             else np.ones(len(data), dtype=bool)
         )
-        state = _PendingErrorFeature(full, feature.name, levels, out, pending)
-        shared.setdefault(kept.tobytes(), (full, []))[1].append(state)
-    for full, states in shared.values():
-        if config.resampling == "cluster" and full[config.cluster].nunique() < 2:
-            for state in states:
-                state.mark(metric, "insufficient_clusters")
-            continue
-        rng = np.random.default_rng(config.random_state)
-        sample = make_index_sampler(full, config)
-        for _ in range(n_bootstraps):
-            idx = sample(rng)
-            for state in states:
-                state.add(idx, metric)
-        for state in states:
-            state.summarize(metric, config)
+        feature_results, statistic = _error_resample_statistic(
+            full, feature.name, levels, out, pending, metric
+        )
+        _, pending_results, statistics = shared.setdefault(
+            kept.tobytes(), (full, {}, [])
+        )
+        pending_results.update(feature_results)
+        statistics.append(statistic)
+    for full, pending_results, statistics in shared.values():
+        summarize_resamples(
+            pending_results,
+            resample_statistics(full, config, n_bootstraps, _combined(statistics)),
+            config,
+        )
     return results
+
+
+def _combined(statistics: list[_Statistic]) -> _Statistic:
+    """One statistic returning every part's values for the same draw."""
+
+    def evaluate(idx: np.ndarray) -> dict[Hashable, float]:
+        return {key: v for part in statistics for key, v in part(idx).items()}
+
+    return evaluate
