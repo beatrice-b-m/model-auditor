@@ -5,32 +5,30 @@ import math
 import pandas as pd
 import pytest
 
-from model_auditor import Auditor
 from model_auditor.metrics import Sensitivity, nData
+from tests.helpers import auditor, hand_wilson, overall
 
 
-@pytest.fixture
-def bootstrap_df() -> pd.DataFrame:
-    return pd.DataFrame(
+def test_independent_sensitivity_uses_wilson_interval():
+    # Two true positives among four positives; one false positive.
+    df = pd.DataFrame(
         {
-            "_truth": [1, 1, 1, 0, 0, 0, 1, 0],
-            "_binary_pred": [1, 0, 1, 1, 0, 0, 0, 0],
-            "tp": [1, 0, 1, 0, 0, 0, 0, 0],
-            "fn": [0, 1, 0, 0, 0, 0, 1, 0],
-            "fp": [0, 0, 0, 1, 0, 0, 0, 0],
-            "tn": [0, 0, 0, 0, 1, 1, 0, 1],
+            "y": [1, 1, 1, 0, 0, 0, 1, 0],
+            "s": [0.9, 0.1, 0.9, 0.9, 0.1, 0.1, 0.1, 0.1],
         }
     )
-
-
-def test_independent_sensitivity_uses_wilson_interval(bootstrap_df):
-    auditor = Auditor(metrics=[Sensitivity(), nData()])
-    actual = auditor._evaluate_confidence_interval(bootstrap_df, n_bootstraps=64)
+    result = auditor(df, metrics=[Sensitivity(), nData()]).evaluate_metrics(
+        "s", n_bootstraps=64
+    )
+    # Only the CI-eligible metric receives an interval.
+    sensitivity = overall(result, "sensitivity")
+    assert overall(result, "n").interval is None
     # Wilson 95% interval for two successes among four positives.
-    assert set(actual) == {"sensitivity"}
-    assert actual["sensitivity"] == pytest.approx(
+    assert sensitivity.interval_method == "wilson"
+    assert sensitivity.interval == pytest.approx(
         (0.15003898915214947, 0.8499610108478506)
     )
+    assert sensitivity.interval == pytest.approx(hand_wilson(2, 4))
 
 
 def test_evaluate_metrics_ci_rules_for_eligible_and_ineligible_metrics():
@@ -42,14 +40,14 @@ def test_evaluate_metrics_ci_rules_for_eligible_and_ineligible_metrics():
         }
     )
 
-    auditor = Auditor()
-    auditor.add_data(df)
-    auditor.add_feature(name="group")
-    auditor.add_score(name="score", threshold=0.5)
-    auditor.add_outcome(name="label")
-    auditor.set_metrics([Sensitivity(), nData()])
-
-    result = auditor.evaluate_metrics(score_name="score", n_bootstraps=80)
+    a = auditor(
+        df,
+        outcome="label",
+        scores="score",
+        features=["group"],
+        metrics=[Sensitivity(), nData()],
+    )
+    result = a.evaluate_metrics(score_name="score", n_bootstraps=80)
 
     for feature_eval in result.features.values():
         for level_eval in feature_eval.levels.values():
@@ -76,13 +74,8 @@ def test_evaluate_errors_bootstrap_ci_rules():
         df["gender"], categories=["Female", "Male", "Other", "Unknown"], ordered=True
     )
 
-    auditor = Auditor()
-    auditor.add_data(df)
-    auditor.add_feature(name="gender")
-    auditor.add_score(name="score", threshold=0.5)
-    auditor.add_outcome(name="label")
-
-    result = auditor.evaluate_errors(score_name="score", n_bootstraps=80)
+    a = auditor(df, outcome="label", scores="score", features=["gender"])
+    result = a.evaluate_errors(score_name="score", n_bootstraps=80)
 
     for group in ("tp", "tn", "fp", "fn"):
         for level in ("Female", "Male", "Other"):
