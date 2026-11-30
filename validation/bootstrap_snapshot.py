@@ -164,6 +164,20 @@ def _encode(value):
     return value
 
 
+def _round(encoded, digits: int = 12):
+    """Replace exact float encodings with ``digits`` significant digits."""
+    if isinstance(encoded, dict):
+        if set(encoded) == {"float"}:
+            raw = encoded["float"]
+            if raw.startswith(("0x", "-0x")):
+                return {"float": f"{float.fromhex(raw):.{digits}g}"}
+            return encoded
+        return {k: _round(v, digits) for k, v in encoded.items()}
+    if isinstance(encoded, list):
+        return [_round(v, digits) for v in encoded]
+    return encoded
+
+
 def _levels(evaluation) -> dict:
     return {
         feature_name: {
@@ -208,6 +222,20 @@ def build_snapshot() -> dict:
         out[f"compare_groups_ratio/{config_name}"] = _levels(
             auditor.compare_groups("new", "site", "s1", contrast="ratio", **shared)
         )
+    calibration = auditor.evaluate_calibration(
+        "new", bins=5, n_bootstraps=N_BOOTSTRAPS, inference=CONFIGS["iid"]
+    )
+    # Log loss and the intercept/slope fits differ in the last bits across
+    # numpy/scipy builds, and pandas versions disagree on None vs NaN in the
+    # object columns of bins, so this key stores 12 significant digits and
+    # None for every missing bin value.
+    bins = calibration.bins.astype(object).where(calibration.bins.notna(), None)
+    out["evaluate_calibration/iid"] = _round(
+        {
+            "summary": _levels(calibration.summary),
+            "bins": _encode(bins.to_dict(orient="records")),
+        }
+    )
     missing = missing_auditor()
     for policy in ("exclude", "include"):
         for config_name in ("iid_bootstrap", "cluster"):
