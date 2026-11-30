@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from model_auditor._styling import _apply_tier_styling
+from model_auditor._styling import style_dataframe as _style_error_table
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -1301,9 +1302,7 @@ class ErrorEvaluation:
             A neutrally formatted pandas Styler. Enrichment has no universal
             performance direction.
         """
-        from model_auditor._styling import style_dataframe
-
-        return style_dataframe(
+        return _style_error_table(
             self,
             n_decimals,
             metric_labels,
