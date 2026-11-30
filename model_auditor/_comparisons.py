@@ -31,14 +31,62 @@ _USABLE = {"ok", "conditional_on_valid_resamples"}
 
 
 @dataclass(frozen=True)
-class HypothesisSpec:
-    """Validated per-metric hypothesis test on the reported contrast scale."""
+class MetricNull:
+    """One metric's null region on the reported contrast scale.
+
+    ``lower`` and ``upper`` bound the favourable region. A one-sided test sets
+    only the side the alternative lies on; equivalence sets both.
+    """
+
+    direction: str
+    lower: Optional[float] = None
+    upper: Optional[float] = None
+
+    @property
+    def null_boundary(self) -> Optional[float]:
+        """The single boundary of a one-sided test, else None."""
+        if self.lower is None or self.upper is None:
+            return self.upper if self.lower is None else self.lower
+        return None
+
+    @property
+    def equivalence_boundaries(self) -> Optional[tuple[float, float]]:
+        """The (lower, upper) pair of an equivalence test, else None."""
+        if self.lower is None or self.upper is None:
+            return None
+        return (self.lower, self.upper)
+
+
+@dataclass(frozen=True)
+class HypothesisPlan:
+    """Validated call-level test with each tested metric's null."""
 
     test: str
     alpha: float
-    direction: str
-    boundary: Optional[float] = None
-    boundaries: Optional[tuple[float, float]] = None
+    nulls: Mapping[str, MetricNull]
+
+    def metadata(self, margin: Any, boundary: Any) -> dict[str, Any]:
+        """Provenance block recorded as ``metadata["hypothesis_test"]``."""
+        return {
+            "test": self.test,
+            "alpha": self.alpha,
+            "margin": dict(margin) if isinstance(margin, Mapping) else margin,
+            "boundary_override": dict(boundary)
+            if isinstance(boundary, Mapping)
+            else boundary,
+            "metrics": {
+                name: {
+                    "direction": null.direction,
+                    "null_boundary": null.null_boundary
+                    if null.equivalence_boundaries is None
+                    else list(null.equivalence_boundaries),
+                }
+                for name, null in self.nulls.items()
+            },
+            "decision_rule": "one_sided_percentile_bound",
+            "p_value": "approximate_resampling_(k+1)/(B+1)",
+            "scope": "pointwise_no_multiplicity_adjustment",
+        }
 
 
 def contrast_estimate(left: float, right: float, contrast: str) -> float:
@@ -68,12 +116,15 @@ def resolve_tests(
     *,
     test: Optional[str],
     test_metrics: Optional[Sequence[str]],
-    margin,
-    boundary,
+    margin: Any,
+    boundary: Any,
     alpha: Optional[float],
     direction: Optional[Mapping[str, str]],
-) -> dict[str, HypothesisSpec]:
-    """Validate hypothesis-test arguments and derive each tested metric's null."""
+) -> Optional[HypothesisPlan]:
+    """Validate hypothesis-test arguments and derive each tested metric's null.
+
+    Returns None when no test is requested.
+    """
     if test is None:
         supplied = {
             "test_metrics": test_metrics,
@@ -85,7 +136,7 @@ def resolve_tests(
         given = [key for key, value in supplied.items() if value is not None]
         if given:
             raise ValueError(f"{', '.join(given)} require test to be set.")
-        return {}
+        return None
     if test not in TESTS:
         raise ValueError(f"test must be None or one of {', '.join(TESTS)}.")
     if n_bootstraps is None:
@@ -104,21 +155,10 @@ def resolve_tests(
         unknown = [name for name in names if name not in by_name]
         if unknown:
             raise ValueError(f"test_metrics names unknown metrics: {unknown}.")
-
-    def per_metric(value, name: str, argument: str):
-        if isinstance(value, Mapping):
-            unknown = set(value) - set(names)
-            if unknown:
-                raise ValueError(
-                    f"{argument} names metrics that are not tested: {sorted(unknown)}."
-                )
-            return value.get(name)
-        return value
-
     if direction is not None:
         if not isinstance(direction, Mapping):
             raise ValueError("direction must map metric names to higher or lower.")
-        per_metric(direction, "", "direction")
+        _check_mapping_keys(direction, names, "direction")
         bad = {k: v for k, v in direction.items() if v not in {"higher", "lower"}}
         if bad:
             raise ValueError(f"direction overrides must be higher or lower: {bad}.")
@@ -127,7 +167,7 @@ def resolve_tests(
             "Superiority tests against no difference; margin and boundary do not apply."
         )
     null = 0.0 if contrast == "difference" else 1.0
-    specs = {}
+    nulls = {}
     for name in names:
         metric = by_name[name]
         if not metric.ci_eligible:
@@ -142,11 +182,16 @@ def resolve_tests(
                 "with test_metrics."
             )
         side = side if side in {"higher", "lower"} else "none"
-        metric_margin = per_metric(margin, name, "margin")
-        metric_boundary = per_metric(boundary, name, "boundary")
+        for value, argument in ((margin, "margin"), (boundary, "boundary")):
+            if isinstance(value, Mapping):
+                _check_mapping_keys(value, names, argument)
         if test == "superiority":
-            specs[name] = HypothesisSpec(test, float(alpha), side, boundary=null)
+            nulls[name] = _one_sided_null(side, null)
             continue
+        metric_margin = margin.get(name) if isinstance(margin, Mapping) else margin
+        metric_boundary = (
+            boundary.get(name) if isinstance(boundary, Mapping) else boundary
+        )
         if (metric_margin is None) == (metric_boundary is None):
             raise ValueError(
                 f"Metric {name!r}: supply exactly one of margin or boundary for a "
@@ -157,87 +202,95 @@ def resolve_tests(
         ):
             raise ValueError(f"Metric {name!r}: margin must be a positive number.")
         if test == "noninferiority":
-            if metric_boundary is None:
-                value = (
-                    null - metric_margin if side == "higher" else null + metric_margin
-                )
-            elif not _real(metric_boundary):
-                raise ValueError(f"Metric {name!r}: boundary must be a finite number.")
-            else:
-                value = float(metric_boundary)
-            if (side == "higher" and not value < null) or (
-                side == "lower" and not value > null
-            ):
-                raise ValueError(
-                    f"Metric {name!r}: the non-inferiority boundary must lie on the "
-                    f"unfavourable side of {null:g}."
-                )
-            if contrast == "ratio" and value <= 0:
-                raise ValueError(
-                    f"Metric {name!r}: a ratio boundary must be positive; use a "
-                    "margin below 1."
-                )
-            specs[name] = HypothesisSpec(
-                test, float(alpha), side, boundary=float(value)
+            value = _noninferiority_boundary(
+                name, side, null, contrast, metric_margin, metric_boundary
             )
+            nulls[name] = _one_sided_null(side, value)
         else:
-            if metric_boundary is None:
-                low, high = null - metric_margin, null + metric_margin
-            elif (
-                isinstance(metric_boundary, (str, bytes))
-                or not isinstance(metric_boundary, Sequence)
-                or len(metric_boundary) != 2
-                or not all(_real(v) for v in metric_boundary)
-            ):
-                raise ValueError(
-                    f"Metric {name!r}: an equivalence boundary is a (lower, upper) "
-                    "pair of finite numbers."
-                )
-            else:
-                low, high = (float(v) for v in metric_boundary)
-            if not low < null < high:
-                raise ValueError(
-                    f"Metric {name!r}: equivalence boundaries must satisfy "
-                    f"lower < {null:g} < upper."
-                )
-            if contrast == "ratio" and low <= 0:
-                raise ValueError(
-                    f"Metric {name!r}: a ratio boundary must be positive; use a "
-                    "margin below 1."
-                )
-            specs[name] = HypothesisSpec(
-                test, float(alpha), side, boundaries=(float(low), float(high))
+            low, high = _equivalence_boundaries(
+                name, null, contrast, metric_margin, metric_boundary
             )
-    return specs
+            nulls[name] = MetricNull(side, low, high)
+    return HypothesisPlan(test, float(alpha), nulls)
 
 
-def hypothesis_metadata(
-    specs: Mapping[str, HypothesisSpec], margin, boundary
-) -> Optional[dict]:
-    """Provenance block for a hypothesis test, or None when no test ran."""
-    if not specs:
-        return None
-    first = next(iter(specs.values()))
-    return {
-        "test": first.test,
-        "alpha": first.alpha,
-        "margin": dict(margin) if isinstance(margin, Mapping) else margin,
-        "boundary_override": dict(boundary)
-        if isinstance(boundary, Mapping)
-        else boundary,
-        "metrics": {
-            name: {
-                "direction": spec.direction,
-                "null_boundary": spec.boundary
-                if spec.boundaries is None
-                else list(spec.boundaries),
-            }
-            for name, spec in specs.items()
-        },
-        "decision_rule": "one_sided_percentile_bound",
-        "p_value": "approximate_resampling_(k+1)/(B+1)",
-        "scope": "pointwise_no_multiplicity_adjustment",
-    }
+def _check_mapping_keys(
+    value: Mapping[str, Any], names: Sequence[str], argument: str
+) -> None:
+    """Reject per-metric overrides for metrics that are not tested."""
+    unknown = set(value) - set(names)
+    if unknown:
+        raise ValueError(
+            f"{argument} names metrics that are not tested: {sorted(unknown)}."
+        )
+
+
+def _one_sided_null(side: str, boundary: float) -> MetricNull:
+    """Null for H1: contrast above (higher) or below (lower) the boundary."""
+    if side == "higher":
+        return MetricNull(side, lower=float(boundary))
+    return MetricNull(side, upper=float(boundary))
+
+
+def _noninferiority_boundary(
+    name: str,
+    side: str,
+    null: float,
+    contrast: str,
+    margin: Optional[float],
+    boundary: Any,
+) -> float:
+    """Boundary from a margin or override, on the unfavourable side of the null."""
+    if boundary is None:
+        assert margin is not None
+        value = null - margin if side == "higher" else null + margin
+    elif not _real(boundary):
+        raise ValueError(f"Metric {name!r}: boundary must be a finite number.")
+    else:
+        value = float(boundary)
+    if (side == "higher" and not value < null) or (
+        side == "lower" and not value > null
+    ):
+        raise ValueError(
+            f"Metric {name!r}: the non-inferiority boundary must lie on the "
+            f"unfavourable side of {null:g}."
+        )
+    if contrast == "ratio" and value <= 0:
+        raise ValueError(
+            f"Metric {name!r}: a ratio boundary must be positive; use a margin below 1."
+        )
+    return float(value)
+
+
+def _equivalence_boundaries(
+    name: str, null: float, contrast: str, margin: Optional[float], boundary: Any
+) -> tuple[float, float]:
+    """(lower, upper) from a margin or override pair, straddling the null."""
+    if boundary is None:
+        assert margin is not None
+        low, high = null - margin, null + margin
+    elif (
+        isinstance(boundary, (str, bytes))
+        or not isinstance(boundary, Sequence)
+        or len(boundary) != 2
+        or not all(_real(v) for v in boundary)
+    ):
+        raise ValueError(
+            f"Metric {name!r}: an equivalence boundary is a (lower, upper) "
+            "pair of finite numbers."
+        )
+    else:
+        low, high = (float(v) for v in boundary)
+    if not low < null < high:
+        raise ValueError(
+            f"Metric {name!r}: equivalence boundaries must satisfy "
+            f"lower < {null:g} < upper."
+        )
+    if contrast == "ratio" and low <= 0:
+        raise ValueError(
+            f"Metric {name!r}: a ratio boundary must be positive; use a margin below 1."
+        )
+    return float(low), float(high)
 
 
 def _one_sided(
@@ -256,33 +309,35 @@ def _one_sided(
 
 
 def run_hypothesis(
-    result: LevelMetric, spec: HypothesisSpec, samples: Optional[np.ndarray]
+    result: LevelMetric,
+    plan: HypothesisPlan,
+    samples: Optional[np.ndarray],
 ) -> HypothesisTestResult:
-    """Test a contrast on the same finite draws used for its interval."""
+    """Test one metric's contrast on its interval's finite draws."""
+    null = plan.nulls[result.name]
     outcome = HypothesisTestResult(
-        test=spec.test,
-        alpha=spec.alpha,
-        direction=spec.direction,
-        null_boundary=spec.boundary,
-        equivalence_boundaries=spec.boundaries,
+        test=plan.test,
+        alpha=plan.alpha,
+        direction=null.direction,
+        null_boundary=null.null_boundary,
+        equivalence_boundaries=null.equivalence_boundaries,
     )
     if samples is None or result.interval_status not in _USABLE:
         outcome.decision = "undefined"
         outcome.decision_status = result.interval_status
         return outcome
     finite = samples[np.isfinite(samples)]
-    if spec.boundaries is None:
-        assert spec.boundary is not None
-        bound, p_value, reject = _one_sided(
-            finite, spec.alpha, spec.boundary, spec.direction
-        )
-        outcome.one_sided_bound = bound
-    else:
-        low, high = spec.boundaries
-        lower, p_low, reject_low = _one_sided(finite, spec.alpha, low, "higher")
-        upper, p_high, reject_high = _one_sided(finite, spec.alpha, high, "lower")
+    if null.lower is not None and null.upper is not None:
+        lower, p_low, reject_low = _one_sided(finite, plan.alpha, null.lower, "higher")
+        upper, p_high, reject_high = _one_sided(finite, plan.alpha, null.upper, "lower")
         outcome.equivalence_bounds = (lower, upper)
         p_value, reject = max(p_low, p_high), reject_low and reject_high
+    else:
+        favourable = "higher" if null.lower is not None else "lower"
+        boundary = null.lower if null.lower is not None else null.upper
+        assert boundary is not None
+        bound, p_value, reject = _one_sided(finite, plan.alpha, boundary, favourable)
+        outcome.one_sided_bound = bound
     outcome.p_value = float(p_value)
     outcome.decision = "reject_null" if reject else "fail_to_reject"
     outcome.decision_status = result.interval_status
@@ -295,21 +350,22 @@ class ContrastSpec:
 
     ``statistic`` receives the output of the call's ``prepare`` step, for the
     original rows and for every resample. ``resample`` is False for metrics
-    that are not interval-eligible or when intervals are disabled.
+    that are not interval-eligible or when intervals are disabled. ``test`` is
+    the call's plan when it names this contrast's metric.
     """
 
     name: str
     label: str
     statistic: Callable[[Any], float]
     resample: bool
-    test: Optional[HypothesisSpec] = None
+    test: Optional[HypothesisPlan] = None
 
 
 def evaluate_contrasts(
     data: pd.DataFrame,
     prepare: Callable[[pd.DataFrame], Any],
     specs: Mapping[Hashable, ContrastSpec],
-    n_bootstraps: int | None,
+    n_bootstraps: Optional[int],
     config: InferenceConfig,
     *,
     identical: bool = False,
@@ -360,6 +416,10 @@ def evaluate_contrasts(
     return results
 
 
+def _plan_for(plan: Optional[HypothesisPlan], name: str) -> Optional[HypothesisPlan]:
+    return plan if plan is not None and name in plan.nulls else None
+
+
 def record_contrast_scale(
     result: LevelMetric, metric: MetricInfo, contrast: str
 ) -> None:
@@ -379,7 +439,7 @@ def evaluate_paired_feature(
     paired: pd.DataFrame,
     feature: AuditorFeature,
     metrics: Sequence[MetricInfo],
-    tests: Mapping[str, HypothesisSpec],
+    plan: Optional[HypothesisPlan],
     contrast: str,
     n_bootstraps: Optional[int],
     config: InferenceConfig,
@@ -405,7 +465,7 @@ def evaluate_paired_feature(
             metric.label,
             partial(_paired_contrast, metric, contrast),
             metric.ci_eligible,
-            tests.get(metric.name),
+            _plan_for(plan, metric.name),
         )
         for metric in metrics
     }
@@ -426,7 +486,7 @@ def evaluate_paired_feature(
         for name in categories:
             if name not in result.levels:
                 result.levels[name] = _unobserved_paired_level(
-                    name, data.iloc[:0], metrics, tests
+                    name, data.iloc[:0], metrics, plan
                 )
         result.levels = {name: result.levels[name] for name in categories}
     return result
@@ -436,15 +496,15 @@ def _unobserved_paired_level(
     name: str,
     empty: pd.DataFrame,
     metrics: Sequence[MetricInfo],
-    tests: Mapping[str, HypothesisSpec],
+    plan: Optional[HypothesisPlan],
 ) -> LevelEvaluation:
     level = LevelEvaluation(name, support=support_counts(empty))
     for metric in metrics:
         level.update(metric.name, metric.label, float("nan"))
         result = level.metrics[metric.name]
         result.status = "undefined"
-        if metric.name in tests:
-            hypothesis = run_hypothesis(result, tests[metric.name], None)
+        if plan is not None and metric.name in plan.nulls:
+            hypothesis = run_hypothesis(result, plan, None)
             hypothesis.decision_status = "undefined_estimate"
             result.hypothesis = hypothesis
     return level
@@ -470,7 +530,7 @@ def evaluate_group_contrasts(
     reference: str,
     total_n: int,
     metrics: Sequence[MetricInfo],
-    tests: Mapping[str, HypothesisSpec],
+    plan: Optional[HypothesisPlan],
     contrast: str,
     n_bootstraps: Optional[int],
     config: InferenceConfig,
@@ -505,7 +565,7 @@ def evaluate_group_contrasts(
                 metric.label,
                 partial(_group_contrast, metric, name, contrast),
                 metric.ci_eligible,
-                tests.get(metric.name),
+                _plan_for(plan, metric.name),
             )
             for name in levels
             for metric in metrics
