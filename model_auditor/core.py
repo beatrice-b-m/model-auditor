@@ -52,11 +52,14 @@ from model_auditor._thresholds import (
 )
 from model_auditor.error_metrics import AuditorErrorMetric, OddsRatio
 from model_auditor.metric_inputs import (
+    BUILTIN_INPUTS,
+    CONFUSION_GROUPS,
     AuditorMetricInput,
     FalseNegatives,
     FalsePositives,
     TrueNegatives,
     TruePositives,
+    validate_metric_input,
 )
 from model_auditor.metrics import (
     AuditorMetric,
@@ -81,14 +84,18 @@ from model_auditor.schemas import (
     ScoreEvaluation,
     ThresholdSpec,
 )
-from model_auditor.utils import collect_metric_inputs
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
 
 
+# Reserved names, defined once. Base inputs are always present on evaluation
+# frames; confusion inputs are built in; decision inputs need a threshold.
 _BASE_INPUTS = frozenset({"_truth", "_pred", "_binary_pred"})
 _RESERVED_INPUT_NAMES = frozenset({*_BASE_INPUTS, "overall"})
+_CONFUSION_INPUTS = frozenset(CONFUSION_GROUPS)
+_DECISION_INPUTS = frozenset({"_binary_pred", *_CONFUSION_INPUTS})
+_RESERVED_FEATURE_NAMES = frozenset({*_RESERVED_INPUT_NAMES, *_CONFUSION_INPUTS})
 _REFERENCE_PREFIX = "__reference_"
 
 
@@ -228,16 +235,7 @@ class Auditor:
             with NaN estimates. Other levels are sorted after conversion to strings.
             Distinct values with the same string label are rejected during evaluation.
             Missing levels follow InferenceConfig.missing; the default excludes them."""
-        if name in {
-            "overall",
-            "_truth",
-            "_pred",
-            "_binary_pred",
-            "tp",
-            "tn",
-            "fp",
-            "fn",
-        }:
+        if name in _RESERVED_FEATURE_NAMES:
             raise ValueError(
                 f"Feature name {name!r} is reserved for evaluation columns."
             )
@@ -391,23 +389,11 @@ class Auditor:
             >>> result.metadata["metric_inputs"][0]["name"]
             'detected_event'"""
         instance = metric_input() if inspect.isclass(metric_input) else metric_input
-        name = getattr(instance, "name", None)
-        inputs = getattr(instance, "inputs", None)
-        if not isinstance(name, str) or not name:
-            raise ValueError("Metric input name must be a nonempty string.")
-        if not isinstance(getattr(instance, "label", None), str):
-            raise ValueError(f"Metric input {name!r} label must be a string.")
-        if not isinstance(inputs, (list, tuple)) or not all(
-            isinstance(item, str) for item in inputs
-        ):
-            raise ValueError(
-                f"Metric input {name!r} inputs must be a list of column names."
-            )
-        if not callable(getattr(instance, "data_transform", None)):
-            raise ValueError(f"Metric input {name!r} needs a callable data_transform.")
+        validate_metric_input(instance)
+        name = instance.name
         if name in _RESERVED_INPUT_NAMES or name.startswith(_REFERENCE_PREFIX):
             raise ValueError(f"Metric input name {name!r} is reserved.")
-        if name in collect_metric_inputs():
+        if name in BUILTIN_INPUTS:
             raise ValueError(f"Metric input name {name!r} is a built-in input.")
         if name in self._registered_inputs:
             raise ValueError(f"Metric input {name!r} is already registered.")
@@ -445,7 +431,7 @@ class Auditor:
         (including base columns) and the plain data columns needed. Non-strict
         resolution skips unknown names instead of raising.
         """
-        builtins = collect_metric_inputs()
+        builtins = BUILTIN_INPUTS
         registered = self._registered_inputs
         columns = set() if self.data is None else set(self.data.columns)
         pending = sorted(
@@ -497,7 +483,7 @@ class Auditor:
 
     def _requires_threshold(self) -> bool:
         _, names, _ = self._resolve_inputs(strict=False)
-        return bool(names & {"_binary_pred", "tp", "tn", "fp", "fn"})
+        return bool(names & _DECISION_INPUTS)
 
     def _metadata(
         self,
@@ -1699,11 +1685,7 @@ class Auditor:
         _, input_names, input_columns = self._resolve_inputs(strict=False)
         if inference is not None and inference.cluster is not None:
             if inference.cluster in {
-                *_RESERVED_INPUT_NAMES,
-                "tp",
-                "tn",
-                "fp",
-                "fn",
+                *_RESERVED_FEATURE_NAMES,
                 *(input_names - set(input_columns)),
                 *self._registered_inputs,
             }:
