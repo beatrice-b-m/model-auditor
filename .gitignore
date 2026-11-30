@@ -1,6 +1,6 @@
 __pycache__/
 *.egg-info
-.ipynb-checkpoints
+.ipynb_checkpoints
 .vscode/
 .venv/
 .pytest_cache/
