@@ -11,7 +11,6 @@ from typing import Callable, Optional, Union
 import pandas as pd
 
 from model_auditor.plotting.schemas import Hierarchy, HItem, HLevel, PlotterData
-from model_auditor.schemas import ThresholdSpec
 
 Aggregator = Union[str, Callable[[pd.DataFrame], float]]
 
@@ -27,6 +26,8 @@ class HierarchyPlotter:
             whole group DataFrame and returning a scalar; default "median".
         score_column: Optional score column name. Without it, colors are None and
             compile warns.
+        score_label: Color-scale title for compiled output; set_score() defaults it
+            to the column name.
 
     Notes:
         This compiler creates no figure and does not require Plotly or Matplotlib.
@@ -50,6 +51,7 @@ class HierarchyPlotter:
         self.aggregator: Aggregator = "median"
 
         self.score_column: Optional[str] = None
+        self.score_label: Optional[str] = None
 
     def set_data(self, data: pd.DataFrame) -> None:
         """Retain the source DataFrame by reference for later compilation.
@@ -93,23 +95,15 @@ class HierarchyPlotter:
                 callback exceptions occur at compile time; no copy of method is made."""
         self.aggregator = method
 
-    def set_score(
-        self,
-        name: str,
-        label: Optional[str] = None,
-        threshold: Optional[ThresholdSpec] = None,
-    ) -> None:
-        """Sets the score column used by the plotter
+    def set_score(self, name: str, label: Optional[str] = None) -> None:
+        """Set the score column aggregated into node colors.
 
         Args:
-            name (str): Name of the score column
-            label (Optional[str], optional): Label of the score column. Defaults to None
-            (plot will just use the column name).
-            threshold (Optional[ThresholdSpec], optional): Scalar or conditional
-            threshold retained as metadata only; it does not binarize scores.
-            Defaults to None.
-        """
+            name: Score column name.
+            label: Color-scale title stored on PlotterData.color_label; defaults to
+                name."""
         self.score_column = name
+        self.score_label = label if label is not None else name
 
     def compile(self, container: str) -> PlotterData:
         """Compile root-first node arrays without creating or displaying a figure.
@@ -121,6 +115,7 @@ class HierarchyPlotter:
         Returns:
             New PlotterData with parallel arrays in depth-first order. Values are row
             counts; colors use the configured aggregation, or None without a score.
+            color_label holds the set_score() label, or None without a score.
             pandas group ordering applies, including unobserved categorical nodes.
             Null single-feature levels are omitted; composite items stringify values
             joined by " & ", including missing components. Root counts include all rows.
@@ -145,6 +140,7 @@ class HierarchyPlotter:
             container=container,
             score_column=self.score_column,
             aggregator=self.aggregator,
+            score_label=self.score_label,
         )
 
 
@@ -154,6 +150,7 @@ def _compile_hierarchy(
     container: str,
     score_column: Optional[str],
     aggregator: Aggregator,
+    score_label: Optional[str] = None,
 ) -> PlotterData:
     """Compile node arrays; see HierarchyPlotter.compile for the contract.
 
@@ -162,7 +159,8 @@ def _compile_hierarchy(
         hierarchy: Levels to walk, root to leaf.
         container: Root label and ID.
         score_column: Column aggregated into colors, or None for no colors.
-        aggregator: pandas aggregation name or whole-group callable."""
+        aggregator: pandas aggregation name or whole-group callable.
+        score_label: Color-scale title; defaults to score_column."""
     if score_column is None:
         warnings.warn("No score specified. Color values will not be computed.")
 
@@ -215,6 +213,8 @@ def _compile_hierarchy(
 
     datasource = data.copy()
     result = PlotterData()
+    if score_column is not None:
+        result.color_label = score_label if score_label is not None else score_column
     result.add(
         label=container,
         node_id=container,

@@ -27,6 +27,9 @@ class PlotterData:
             Lists are mutable, parallel, and stored by reference if supplied.
             No JSON conversion is performed; encode nonstandard labels and
             NaN colors explicitly for strict JSON serialization.
+        color_label: Title for the color scale, such as a Plotly colorbar title.
+            HierarchyPlotter sets it from set_score(label=...), defaulting to the
+            score column; None when no score is set.
     """
 
     labels: list[Any] = field(default_factory=list)
@@ -44,6 +47,8 @@ class PlotterData:
     Lists are mutable, parallel, and stored by reference if supplied.
     No JSON conversion is performed; encode nonstandard labels and
     NaN colors explicitly for strict JSON serialization."""
+    color_label: Optional[str] = None
+    """Title for the color scale; None when no score is set."""
 
     def add(
         self,
