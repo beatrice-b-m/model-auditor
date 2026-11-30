@@ -549,3 +549,63 @@ site | y | 27 | 0.50 | 12 | 15 | 0.44 | 6 | 0.11 | 0.33 | 0.36 | 9 | 0.17 | 0.50
 """
         styler = errors_no_intervals.style_dataframe(n_decimals=2, metric_labels=True)
         assert _rendered(styler) == expected
+
+
+class _Share:
+    """Custom error metric: the share of a level's rows that fall in the group."""
+
+    name = "share"
+    label = "Share"
+    ci_eligible = False
+
+    def compute(self, group_count, group_total, full_count, full_total):
+        return group_count / full_count if full_count else nan
+
+
+@pytest.fixture(scope="module")
+def errors_custom_metric():
+    return _make_auditor().evaluate_errors(
+        "score", n_bootstraps=None, error_metric=_Share()
+    )
+
+
+class TestCustomErrorMetricGolden:
+    """The wide table follows the evaluated metric, not a hard-coded odds ratio."""
+
+    @staticmethod
+    def _shares(group: str) -> list[float]:
+        return [
+            g / n if n else nan for g, n in zip(_N[group], _N["Overall"], strict=True)
+        ]
+
+    def test_to_dataframe(self, errors_custom_metric):
+        actual = errors_custom_metric.to_dataframe()
+        for group in ("TP", "TN", "FP", "FN"):
+            assert list(actual[group].columns) == [
+                "N",
+                "% overall",
+                "% group",
+                "share",
+                "share_ci_lower",
+                "share_ci_upper",
+            ]
+            np.testing.assert_allclose(actual[(group, "share")], self._shares(group))
+            assert actual[(group, "share_ci_lower")].isna().all()
+
+    def test_labels(self, errors_custom_metric):
+        columns = list(
+            errors_custom_metric.to_dataframe(metric_labels=True)["TP"].columns
+        )
+        assert columns[3:] == ["Share", "Share 95% CI Lower", "Share 95% CI Upper"]
+
+    def test_style_dataframe_cell_text(self, errors_custom_metric):
+        rendered = _rendered(
+            errors_custom_metric.style_dataframe(n_decimals=2, metric_labels=True)
+        )
+        lines = rendered.splitlines()
+        assert lines[1].endswith("| N | % overall | % group | Share")
+        assert "CI" not in rendered
+        # Overall row: the metric is defined there, so it is shown, not blanked.
+        assert lines[3].endswith("| 9 | 0.17 | 1.00 | 0.17")
+        # Unobserved level D: NaN estimate shows as an em dash.
+        assert lines[7].endswith("| 0 | 0.00 | 0.00 | —")

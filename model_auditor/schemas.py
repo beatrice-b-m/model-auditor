@@ -966,9 +966,9 @@ class ErrorEvaluation:
 
     Notes:
         Arguments are mutable fields and supplied containers are retained by
-        reference. Use to_numeric_dataframe() for custom error metrics; legacy
-        wide output expects odds_ratio. NaN and infinity require explicit
-        encoding for strict JSON; DataFrame attrs need separate CSV storage.
+        reference. Wide tables show the metric named in metadata["error_metric"]
+        (default odds_ratio). NaN and infinity require explicit encoding for
+        strict JSON; DataFrame attrs need separate CSV storage.
     """
 
     name: str
@@ -1036,144 +1036,31 @@ class ErrorEvaluation:
           - ("Overall", "N_pos")       : positives (TP+FN) at this level
           - ("Overall", "N_neg")       : negatives (TN+FP) at this level
           - ("Overall", "Pos %")       : N_pos / (N_pos + N_neg) per row
-          - For each group in TP/TN/FP/FN:
-            - (GROUP, "N")                     : rows in this group at this level
-            - (GROUP, "% overall")             : group N / global_total_n
-            - (GROUP, "% group")              : group N / retained rows in that group
-                                                after the feature missingness policy
-            - (GROUP, or_col_name)            : odds ratio (NaN for overall/Overall
-                                               row — OR is undefined when all rows
-                                               belong to the level)
-            - (GROUP, or_ci_lower_name)       : CI lower bound for OR (see metadata for level/method)
-            - (GROUP, or_ci_upper_name)       : CI upper bound for OR
-                                               (NaN when n_bootstraps was None)
+          - For each group, in ``groups`` order (TP, TN, FP, FN when evaluated):
+            - (GROUP, "N")         : rows in this group at this level
+            - (GROUP, "% overall") : group N / global_total_n
+            - (GROUP, "% group")   : group N / retained rows in that group
+                                     after the feature missingness policy
+            - (GROUP, metric)      : the error metric's estimate; the odds ratio
+                                     is NaN in the overall/Overall row, where no
+                                     comparator population exists
+            - (GROUP, CI lower), (GROUP, CI upper) : interval bounds, NaN when
+                                     absent (for example n_bootstraps=None)
 
         Args:
             n_decimals: Ignored; kept for API compatibility. Output is always numeric.
-            metric_labels: If True, use "Odds Ratio" and CI labels containing
-                the configured confidence level; else use the machine-readable
-                "odds_ratio" / "odds_ratio_ci_lower" / "odds_ratio_ci_upper".
+            metric_labels: If True, use the metric label ("Odds Ratio") and CI
+                labels with the configured confidence level ("OR 95% CI Lower";
+                a custom metric uses its label in place of "OR"). Default False
+                uses "<metric>", "<metric>_ci_lower" and "<metric>_ci_upper",
+                such as "odds_ratio_ci_lower".
 
 
         Returns:
             Numeric DataFrame with MultiIndex rows and columns, or an empty DataFrame
             when no groups have been evaluated.
         """
-        if not self.groups:
-            return pd.DataFrame()
-
-        or_col_name = "Odds Ratio" if metric_labels else "odds_ratio"
-        confidence = 100 * self.metadata.get("inference", {}).get(
-            "confidence_level", 0.95
-        )
-        or_ci_lower_name = (
-            f"OR {confidence:g}% CI Lower" if metric_labels else "odds_ratio_ci_lower"
-        )
-        or_ci_upper_name = (
-            f"OR {confidence:g}% CI Upper" if metric_labels else "odds_ratio_ci_upper"
-        )
-        group_order = [g for g in ("tp", "tn", "fp", "fn") if g in self.groups]
-
-        # Use the first group's feature ordering to determine all (feature, level) rows.
-        # All groups are evaluated over the same features and levels.
-        first_group = next(iter(self.groups.values()))
-        feature_order: list[
-            tuple[str, str, str]
-        ] = []  # (feature_name, feature_label, level_name)
-        for fname, feval in first_group.features.items():
-            for lname in feval.levels:
-                feature_order.append((fname, feval.label, lname))
-
-        rows: list[dict] = []
-        index_tuples: list[tuple[str, str]] = []
-
-        for feature_name, feature_label, level_name in feature_order:
-            # The overall/Overall row has an undefined OR (all rows belong to the
-            # level; no comparator population exists).  Emit NaN to signal that
-            # this cell is not analytically meaningful.
-            is_overall_level = feature_name == "overall" and level_name == "Overall"
-
-            # Pull raw support counts from the sidecar populated by evaluate_errors().
-            def _n(group_col: str) -> int:
-                return int(
-                    self.support_data.get(group_col, {})
-                    .get(feature_name, {})
-                    .get(level_name, {})
-                    .get("n", 0)
-                )
-
-            def _pct(group_col: str, key: str) -> float:
-                return float(
-                    self.support_data.get(group_col, {})
-                    .get(feature_name, {})
-                    .get(level_name, {})
-                    .get(key, 0.0)
-                )
-
-            tp_n = _n("tp")
-            tn_n = _n("tn")
-            fp_n = _n("fp")
-            fn_n = _n("fn")
-
-            n_pos = tp_n + fn_n  # true class-positive count
-            n_neg = tn_n + fp_n  # true class-negative count
-            overall_n = tp_n + tn_n + fp_n + fn_n
-            denom = self.global_total_n if self.global_total_n > 0 else None
-            # cb_denom is the per-row class total; equals overall_n but expresses
-            # intent: Pos % is a class fraction within this level's rows.
-            cb_denom = n_pos + n_neg
-
-            row: dict[tuple[str, str], Any] = {
-                ("Overall", "N"): overall_n,
-                ("Overall", "% overall"): overall_n / denom if denom else float("nan"),
-                # Class-balance sub-columns sit in the Overall section so they stay
-                # co-located with total sample size.  Neg % is omitted because it is
-                # fully determined by Pos % (Neg % = 1 - Pos %).
-                ("Overall", "N_pos"): n_pos,
-                ("Overall", "N_neg"): n_neg,
-                ("Overall", "Pos %"): n_pos / cb_denom
-                if cb_denom > 0
-                else float("nan"),
-            }
-
-            for group_col in group_order:
-                group_label = group_col.upper()
-                g_n = _n(group_col)
-                g_pct_overall = _pct(group_col, "pct_overall")
-                g_pct_group = _pct(group_col, "pct_group")
-
-                row[(group_label, "N")] = g_n
-                row[(group_label, "% overall")] = g_pct_overall
-                row[(group_label, "% group")] = g_pct_group
-
-                if is_overall_level:
-                    row[(group_label, or_col_name)] = float("nan")
-                    row[(group_label, or_ci_lower_name)] = float("nan")
-                    row[(group_label, or_ci_upper_name)] = float("nan")
-                else:
-                    lm = (
-                        self.groups[group_col]
-                        .features[feature_name]
-                        .levels[level_name]
-                        .metrics.get("odds_ratio")
-                    )
-                    row[(group_label, or_col_name)] = (
-                        lm.score if lm is not None else float("nan")
-                    )
-                    if lm is not None and lm.interval is not None:
-                        row[(group_label, or_ci_lower_name)] = lm.interval[0]
-                        row[(group_label, or_ci_upper_name)] = lm.interval[1]
-                    else:
-                        row[(group_label, or_ci_lower_name)] = float("nan")
-                        row[(group_label, or_ci_upper_name)] = float("nan")
-
-            rows.append(row)
-            index_tuples.append((feature_label, level_name))
-
-        index = pd.MultiIndex.from_tuples(index_tuples, names=["feature", "level"])
-        df = pd.DataFrame(rows, index=index)
-        df.columns = pd.MultiIndex.from_tuples(list(df.columns))  # type: ignore
-        return df
+        return _tables.error_table(self, metric_labels)
 
     def style_dataframe(
         self,
@@ -1186,16 +1073,16 @@ class ErrorEvaluation:
     ) -> Styler:
         """Convert error evaluation to a styled pandas DataFrame for Jupyter display.
 
-        Uses neutral formatting for enrichment odds ratios in the
-        wide cross-group table.  Several key behaviours differ from the raw numeric
-        output of to_dataframe():
+        Uses neutral formatting for the error metric in the wide cross-group
+        table.  Several key behaviours differ from the raw numeric output of
+        to_dataframe():
 
-        - OR cells display the point estimate with inline CI when available:
+        - Metric cells display the point estimate with inline CI when available:
             '1.952 (1.344, 2.753)'  — when CI exists
             '1.952'                 — when CI is absent (n_bootstraps=None)
-            '\u2014'                     — when OR is NaN (Overall/Overall row)
+            '\u2014'                     — when the estimate is NaN
         - CI bound columns are omitted from the styled output; they are folded
-          into the OR cell text, making the table narrower and self-contained.
+          into the metric cell text, making the table narrower and self-contained.
         - Enrichment has no universal better/worse direction; cells are neutral.
 
         Args:
@@ -1211,15 +1098,7 @@ class ErrorEvaluation:
             A neutrally formatted pandas Styler. Enrichment has no universal
             performance direction.
         """
-        return _tables.style_dataframe(
-            self,
-            n_decimals,
-            metric_labels,
-            include_count_metrics,
-            low_color,
-            medium_color,
-            high_color,
-        )
+        return _tables.format_error_table(self, n_decimals, metric_labels)
 
 
 @dataclass
