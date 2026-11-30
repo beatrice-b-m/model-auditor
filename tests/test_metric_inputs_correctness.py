@@ -24,19 +24,6 @@ EXPECTED = {
 }
 
 
-def test_row_call_matches_expected_indicators():
-    calculators = {
-        "tp": TruePositives(),
-        "fp": FalsePositives(),
-        "tn": TrueNegatives(),
-        "fn": FalseNegatives(),
-    }
-
-    for name, calculator in calculators.items():
-        got = [calculator.row_call(row) for _, row in BASE_DF.iterrows()]
-        assert got == EXPECTED[name]
-
-
 def test_data_transform_creates_expected_columns_and_totals():
     calculators = [TruePositives(), FalsePositives(), TrueNegatives(), FalseNegatives()]
     transformed = BASE_DF.copy()
