@@ -137,3 +137,38 @@ def test_counts_keep_their_type_without_scale():
     a = auditor(make_data(), metrics=[nTP()])
     score = overall(a.evaluate_metrics("s", n_bootstraps=None), nTP.name).score
     assert isinstance(score, (int, np.integer))
+
+
+@pytest.mark.parametrize("method", ["evaluate_metrics", "compare_scores", "errors"])
+def test_unobserved_categories_are_built_like_any_undefined_level(method):
+    df = make_data()
+    df["g"] = pd.Categorical(df["g"], categories=["a", "b", "c", "unseen"])
+    a = make_auditor(df)
+    config = InferenceConfig(random_state=1, resampling="cluster", cluster="cluster")
+    if method == "evaluate_metrics":
+        result = a.evaluate_metrics("s", n_bootstraps=20, inference=config)
+    elif method == "compare_scores":
+        result = a.compare_scores(
+            "s",
+            "r",
+            n_bootstraps=20,
+            inference=config,
+            test="superiority",
+            test_metrics=["sensitivity_per_1000"],
+            alpha=0.05,
+        )
+    else:
+        result = a.evaluate_errors("s", n_bootstraps=20, inference=config).groups["tp"]
+    empty = result.features["g"].levels["unseen"]
+    assert empty.support["n"] == 0 and empty.support["n_clusters"] == 0
+    for level in result.features["g"].levels.values():
+        assert "n_clusters" in level.support
+    for metric in empty.metrics.values():
+        assert metric.status == "undefined"
+        assert metric.interval_status == "undefined_estimate"
+    if method != "errors":
+        assert empty.metrics["sensitivity_per_1000"].parameters["scale"] == 1000.0
+    if method == "compare_scores":
+        hypothesis = empty.metrics["sensitivity_per_1000"].hypothesis
+        assert hypothesis.decision == "undefined"
+        assert hypothesis.decision_status == "undefined_estimate"
