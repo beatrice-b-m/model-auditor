@@ -232,8 +232,8 @@ class Auditor:
             instances are shared with the caller.
 
     Raises:
-        ValueError: Invalid feature names, metrics that set_metrics() rejects, or
-            an outcome supplied without data.
+        ValueError: Feature names or columns that add_feature() rejects, metrics
+            that set_metrics() rejects, or an outcome supplied without data.
         KeyError: The supplied outcome column is absent from data.
 
     Example:
