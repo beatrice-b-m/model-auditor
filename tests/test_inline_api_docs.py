@@ -28,7 +28,6 @@ MODULES = (
     "model_auditor.metrics",
     "model_auditor.error_metrics",
     "model_auditor.metric_inputs",
-    "model_auditor.utils",
     "model_auditor.plotting",
     "model_auditor.plotting.schemas",
     "model_auditor.plotting.plotters",

@@ -380,8 +380,7 @@ class Auditor:
                 ``_pred``, ``_binary_pred``, built-in confusion inputs, other
                 registered inputs, or data columns) and a callable
                 ``data_transform(data)`` that adds the ``name`` column and returns
-                a DataFrame with the same number of rows. ``row_call`` is optional
-                and never used during evaluation.
+                a DataFrame with the same number of rows.
 
         Raises:
             ValueError: The input is malformed; its name is reserved (``_truth``,

@@ -6,13 +6,12 @@ import pytest
 from scipy.stats import binomtest
 
 from model_auditor import Auditor, InferenceConfig
-from model_auditor.metric_inputs import AuditorMetricInput
-from model_auditor.utils import is_metric_input_valid
+from model_auditor.metric_inputs import BUILTIN_INPUTS, AuditorMetricInput
 from tests.helpers import auditor, hand_wilson, overall
 
 
 class DetectedEvent:
-    """Predicted positive and a secondary event occurred; no row_call."""
+    """Predicted positive and a secondary event occurred."""
 
     name = "detected_event"
     label = "Detected event"
@@ -250,9 +249,8 @@ def test_threshold_is_required_through_registered_input():
         a.evaluate_metrics("s")
 
 
-def test_row_call_is_optional():
-    assert is_metric_input_valid(DetectedEvent)
-    assert not is_metric_input_valid(DetectedEvent())
+def test_structural_and_subclassed_inputs_match_the_protocol():
+    assert isinstance(DetectedEvent(), AuditorMetricInput)
 
     class Subclassed(AuditorMetricInput):
         name, label, inputs = "sub", "Sub", ["_truth"]
@@ -261,7 +259,10 @@ def test_row_call_is_optional():
             data[self.name] = data["_truth"]
             return data
 
-    assert is_metric_input_valid(Subclassed)
+    assert isinstance(Subclassed(), AuditorMetricInput)
+    for builtin in BUILTIN_INPUTS.values():
+        assert isinstance(builtin(), AuditorMetricInput)
+        assert not hasattr(builtin(), "row_call")
 
 
 def test_unknown_input_name_raises():
