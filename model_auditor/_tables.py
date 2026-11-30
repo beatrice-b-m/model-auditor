@@ -21,43 +21,6 @@ if TYPE_CHECKING:
 Rows = Sequence[tuple[Hashable, "LevelEvaluation"]]
 
 
-def _is_count_metric(metric_name: str) -> bool:
-    """Check if a metric is a count metric (excluded from performance styling by default).
-
-    Count metrics are identified by exact matching against known names,
-    not prefix matching. This prevents misclassifying performance
-    metrics like tpr/tnr/fpr/fnr as count metrics.
-
-    Args:
-        metric_name: Name of the metric to check.
-
-    Returns:
-        True if the metric is a count metric, False otherwise.
-    """
-    metric_name_upper = metric_name.upper()
-    # Count metrics: exact matches only (case-insensitive)
-    # Names with underscore prefix: n, n_tp, n_tn, n_fp, n_fn, n_pos, n_neg
-    # Labels without prefix: N, TP, TN, FP, FN, Pos, Neg (with or without dots)
-    count_metrics = {
-        "N",
-        "TP",
-        "TN",
-        "FP",
-        "FN",
-        "POS",
-        "NEG",
-        "POS.",
-        "NEG.",  # labels (with and without dots)
-        "N_TP",
-        "N_TN",
-        "N_FP",
-        "N_FN",
-        "N_POS",
-        "N_NEG",  # with underscore
-    }
-    return metric_name_upper in count_metrics
-
-
 def _key(metric: LevelMetric, metric_labels: bool) -> str:
     return metric.label if metric_labels else metric.name
 
@@ -135,7 +98,6 @@ def style_table(
     rows: Rows,
     n_decimals: int,
     metric_labels: bool,
-    include_count_metrics: bool,
     low_color: str,
     medium_color: str,
     high_color: str,
@@ -163,8 +125,6 @@ def style_table(
     styles = pd.DataFrame("", index=display.index, columns=display.columns)
     for key, direction in directions.items():
         if direction not in {"higher", "lower"}:
-            continue
-        if not include_count_metrics and _is_count_metric(key):
             continue
         colors = (direction == "lower", low_color, medium_color, high_color)
         values = numeric[key]
