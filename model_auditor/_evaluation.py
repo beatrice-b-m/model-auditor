@@ -119,6 +119,15 @@ class MetricInfo:
             names.extend(self.binomial_columns)
         return names
 
+    def provenance(self) -> dict[str, Any]:
+        """The metric's entry in result ``metadata["metrics"]``."""
+        return {
+            "name": self.name,
+            "label": self.label,
+            "parameters": self.result_parameters(),
+            "alias_of": self.alias_of,
+        }
+
     def value(self, data: pd.DataFrame) -> Any:
         """Evaluate on prepared rows and apply the reporting scale.
 

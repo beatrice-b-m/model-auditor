@@ -26,6 +26,11 @@ from numpy.typing import NDArray
 from sklearn.metrics import roc_curve
 from tqdm.auto import tqdm
 
+from model_auditor._calibration import (
+    calibration_bins,
+    describe_calibration_metrics,
+    net_benefit,
+)
 from model_auditor._comparisons import (
     HypothesisSpec,
     evaluate_group_contrasts,
@@ -39,7 +44,6 @@ from model_auditor._evaluation import (
     describe_metric,
     evaluate_error_features,
     evaluate_feature,
-    evaluate_level,
     metric_dependencies,
     prepare_feature_levels,
     validate_n_bootstraps,
@@ -58,11 +62,6 @@ from model_auditor.metric_inputs import (
 )
 from model_auditor.metrics import (
     AuditorMetric,
-    BrierScore,
-    CalibrationIntercept,
-    CalibrationSlope,
-    LogLoss,
-    Prevalence,
     validate_probabilities,
 )
 from model_auditor.schemas import (
@@ -544,15 +543,7 @@ class Auditor:
         threshold, outcome = prepared.threshold, self.outcome
         return {
             "package_version": version("model-auditor"),
-            "metrics": [
-                {
-                    "name": metric.name,
-                    "label": metric.label,
-                    "parameters": metric.result_parameters(),
-                    "alias_of": metric.alias_of,
-                }
-                for metric in prepared.metrics
-            ],
+            "metrics": [metric.provenance() for metric in prepared.metrics],
             "score": prepared.score.name,
             "threshold": asdict(threshold)
             if isinstance(threshold, ConditionalThreshold)
@@ -820,8 +811,9 @@ class Auditor:
             cohort: Optional cohort identifier stored in metadata; default None.
 
         Returns:
-            CalibrationEvaluation with a bins DataFrame and a ScoreEvaluation summary
-            of Brier score, log loss, calibration intercept and slope. The configured
+            CalibrationEvaluation with a bins DataFrame and a ScoreEvaluation summary,
+            named and labelled like the score, of Brier score, log loss,
+            calibration intercept and slope. The configured
             metric list is not replaced. Empty bins have n=0 and NaN estimates; bins
             are produced for observed levels, while summary retains empty categories.
 
@@ -847,65 +839,25 @@ class Auditor:
             decisions="optional",
             apply_inputs=False,
         )
-        config, data, features = prepared.config, prepared.data, prepared.features
-        validate_probabilities(data)
-        summary = ScoreEvaluation(score_name, score_name)
+        validate_probabilities(prepared.data)
         metadata = self._metadata(prepared)
         metadata.update(
             binning="equal_width_fixed",
             bins=bins,
             estimand="binary_probability_calibration",
         )
-        metrics = [
-            describe_metric(metric)
-            for metric in (
-                BrierScore(),
-                LogLoss(),
-                CalibrationIntercept(),
-                CalibrationSlope(),
-            )
-        ]
+        features, frame = calibration_bins(
+            prepared.data,
+            list(prepared.features.values()),
+            bins,
+            n_bootstraps,
+            prepared.config,
+        )
+        summary = ScoreEvaluation(score_name, prepared.label, features=features)
         metadata["metrics"] = [
-            {"name": info.name, "parameters": info.result_parameters()}
-            for info in metrics
+            info.provenance() for info in describe_calibration_metrics()
         ]
         summary.metadata = deepcopy(metadata)
-        rows = []
-        edges = np.linspace(0, 1, bins + 1)
-        prevalence = [describe_metric(Prevalence())]
-        for feature in features.values():
-            summary.features[feature.name] = evaluate_feature(
-                metrics, data, feature, n_bootstraps, config
-            )
-            full, _ = prepare_feature_levels(data, feature.name, config.missing)
-            for name, group in full.groupby(feature.name, observed=True):
-                indices = np.minimum(
-                    np.searchsorted(edges, group["_pred"], side="right") - 1, bins - 1
-                )
-                for i in range(bins):
-                    subset = group.iloc[np.flatnonzero(indices == i)]
-                    level = evaluate_level(
-                        prevalence, subset, str(i), n_bootstraps, config
-                    )
-                    metric = level.metrics["prevalence"]
-                    rows.append(
-                        {
-                            "feature": feature.name,
-                            "level": str(name),
-                            "bin": i,
-                            "bin_lower": edges[i],
-                            "bin_upper": edges[i + 1],
-                            "n": len(subset),
-                            "n_pos": level.support["n_pos"],
-                            "mean_prediction": subset["_pred"].mean(),
-                            "observed_frequency": metric.score,
-                            "lower": metric.interval[0] if metric.interval else np.nan,
-                            "upper": metric.interval[1] if metric.interval else np.nan,
-                            "interval_status": metric.interval_status,
-                            "interval_method": metric.interval_method,
-                        }
-                    )
-        frame = pd.DataFrame(rows)
         frame.attrs["metadata"] = deepcopy(metadata)
         return CalibrationEvaluation(frame, summary, metadata)
 
@@ -943,23 +895,7 @@ class Auditor:
             raise ValueError(
                 "Threshold probabilities must be a nonempty sequence in (0, 1)."
             )
-        truth = data["_truth"].to_numpy()
-        rows = []
-        for t in values:
-            predictions = probabilities >= t
-            tp = np.sum(predictions & (truth == 1))
-            fp = np.sum(predictions & (truth == 0))
-            rows.append(
-                {
-                    "threshold": t,
-                    "net_benefit": (tp - fp * t / (1 - t)) / len(data),
-                    "act_all": truth.mean() - (1 - truth.mean()) * t / (1 - t),
-                    "act_none": 0.0,
-                    "selection_rate": predictions.mean(),
-                    "n": len(data),
-                }
-            )
-        result = pd.DataFrame(rows)
+        result = net_benefit(probabilities, data["_truth"].to_numpy(), values)
         result.attrs["interval_scope"] = "descriptive_only"
         return result
 
