@@ -1,23 +1,21 @@
 """Tests for result DataFrame styling functionality.
 
 Coverage:
-- Helper functions (_is_count_metric, _is_lower_better_metric, _get_metric_tier)
-- CSS output: performance metrics are styled, count metrics excluded by default
-- CSS output: fpr/fnr lower-is-better inversion
-- Tie/small-sample stability
+- Count-metric name matching (_is_count_metric)
+- CSS output with rank=True: tiers follow each metric's declared direction,
+  so lower-is-better metrics (direction="lower", e.g. fpr/fnr) invert colors
+- CSS output: count-named metrics stay unranked unless include_count_metrics=True
+- Tie/small-sample stability and custom colors
 - Backward compatibility of to_dataframe()
+
+Neutral (unranked) default output is covered in test_statistical_contracts.py.
 """
 
 import re
 
-import numpy as np
 import pandas as pd
 
-from model_auditor._styling import (
-    _get_metric_tier,
-    _is_count_metric,
-    _is_lower_better_metric,
-)
+from model_auditor._styling import _is_count_metric
 from model_auditor.schemas import (
     FeatureEvaluation,
     LevelEvaluation,
@@ -110,7 +108,7 @@ LOW_COLOR = "#f8d7da"
 
 
 class TestHelperFunctions:
-    """Unit tests for the three helper functions used by styling."""
+    """Unit tests for the count-metric helper used by styling."""
 
     # -- _is_count_metric ----------------------------------------------------
 
@@ -143,62 +141,6 @@ class TestHelperFunctions:
         """Count-metric detection is case-insensitive."""
         for name in ("n", "tp", "tn", "fp", "fn", "pos", "neg", "Tp", "Fp"):
             assert _is_count_metric(name), f"case variant should be count: {name}"
-
-    # -- _is_lower_better_metric --------------------------------------------
-
-    def test_is_lower_better_fpr(self):
-        assert _is_lower_better_metric("fpr")
-        assert _is_lower_better_metric("FPR")
-        assert _is_lower_better_metric("false_positive_rate")
-
-    def test_is_lower_better_fnr(self):
-        assert _is_lower_better_metric("fnr")
-        assert _is_lower_better_metric("FNR")
-        assert _is_lower_better_metric("false_negative_rate")
-
-    def test_not_lower_better_performance(self):
-        for name in ("accuracy", "precision", "recall", "f1", "auc", "tpr", "tnr"):
-            assert not _is_lower_better_metric(name), f"should be higher-better: {name}"
-
-    # -- _get_metric_tier ---------------------------------------------------
-
-    def test_tier_higher_better_three_values(self):
-        """Three-value series: top→high, middle→medium, bottom→low."""
-        values = pd.Series([0.1, 0.5, 0.9])
-        assert _get_metric_tier(0.9, values, lower_better=False) == "high"
-        assert _get_metric_tier(0.5, values, lower_better=False) == "medium"
-        assert _get_metric_tier(0.1, values, lower_better=False) == "low"
-
-    def test_tier_lower_better_three_values(self):
-        """Lower-is-better inverts the assignment."""
-        values = pd.Series([0.1, 0.5, 0.9])
-        assert _get_metric_tier(0.1, values, lower_better=True) == "high"
-        assert _get_metric_tier(0.5, values, lower_better=True) == "medium"
-        assert _get_metric_tier(0.9, values, lower_better=True) == "low"
-
-    def test_tier_nan_returns_none(self):
-        values = pd.Series([0.1, 0.5, 0.9, np.nan])
-        assert _get_metric_tier(np.nan, values, lower_better=False) == "none"
-
-    def test_tier_empty_series_returns_none(self):
-        """Guard clause: empty series must not raise ZeroDivisionError."""
-        values = pd.Series([], dtype=float)
-        assert _get_metric_tier(0.5, values, lower_better=False) == "none"
-
-    def test_tier_ties_stable(self):
-        """All equal values produce a consistent tier without crashing."""
-        values = pd.Series([0.5, 0.5, 0.5])
-        tiers = [_get_metric_tier(v, values) for v in values]
-        # All values are the same so all tiers must be the same
-        assert len(set(tiers)) == 1
-        # Each individual tier must be a valid value
-        assert tiers[0] in ("low", "medium", "high")
-
-    def test_tier_single_value(self):
-        """Single-row series (e.g., LevelEvaluation alone) must not crash."""
-        values = pd.Series([0.85])
-        tier = _get_metric_tier(0.85, values, lower_better=False)
-        assert tier in ("low", "medium", "high", "none")
 
 
 # ===========================================================================
