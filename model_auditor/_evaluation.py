@@ -557,18 +557,3 @@ def evaluate_error_features(
         for state in states:
             state.summarize(metric, config)
     return results
-
-
-def evaluate_confidence_interval(
-    metrics: list[AuditorMetric], data: pd.DataFrame, n_bootstraps: int
-) -> dict[str, tuple[float, float]]:
-    """Compatibility helper using the default metric-specific inference policy."""
-    validate_n_bootstraps(n_bootstraps)
-    level = evaluate_level(metrics, data, "", n_bootstraps, InferenceConfig())
-    return {
-        name: metric.interval
-        if metric.interval is not None
-        else (float("nan"), float("nan"))
-        for name, metric in level.metrics.items()
-        if next(m for m in metrics if m.name == name).ci_eligible
-    }
