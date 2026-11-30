@@ -75,3 +75,11 @@ def test_compare_groups_still_rejects_an_absent_reference():
     a = auditor(_data(), features=["site"], metrics=[Sensitivity()])
     with pytest.raises(ValueError, match="Reference must be an observed"):
         a.compare_groups("s", "site", 9, n_bootstraps=None)
+
+
+@pytest.mark.parametrize("reference", [1, 1.0, "1.0"])
+def test_compare_groups_matches_an_int_reference_on_a_float_column(reference):
+    data = _data().assign(site=lambda df: df["site"].astype(float))
+    a = auditor(data, features=["site"], metrics=[Sensitivity()])
+    result = a.compare_groups("s", "site", reference, n_bootstraps=None, progress=False)
+    assert result.metadata["reference_level"] == "1.0"

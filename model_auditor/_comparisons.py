@@ -370,6 +370,7 @@ def evaluate_contrasts(
     config: InferenceConfig,
     *,
     identical: bool = False,
+    progress: bool = False,
 ) -> dict[Hashable, LevelMetric]:
     """Pointwise contrast intervals from one shared set of resamples.
 
@@ -402,7 +403,9 @@ def evaluate_contrasts(
             boot = prepare(data.iloc[idx].copy())
             return {key: specs[key].statistic(boot) for key in pending}
 
-        drawn = resample_statistics(data, config, n_bootstraps, evaluate)
+        drawn = resample_statistics(
+            data, config, n_bootstraps, evaluate, progress=progress
+        )
         summarize_resamples(
             {key: results[key] for key in pending},
             drawn,
@@ -516,6 +519,7 @@ def evaluate_group_contrasts(
     contrast: str,
     n_bootstraps: Optional[int],
     config: InferenceConfig,
+    progress: bool = False,
 ) -> FeatureEvaluation:
     """Contrasts of every level against an observed reference level.
 
@@ -554,6 +558,7 @@ def evaluate_group_contrasts(
         },
         n_bootstraps,
         config,
+        progress=progress,
     )
     result = FeatureEvaluation(
         name_of,

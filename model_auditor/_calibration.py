@@ -5,6 +5,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
+from tqdm.auto import tqdm
 
 from model_auditor._evaluation import (
     MetricInfo,
@@ -42,6 +43,7 @@ def calibration_bins(
     bins: int,
     n_bootstraps: Optional[int],
     config: InferenceConfig,
+    progress: bool = False,
 ) -> tuple[dict[str, FeatureEvaluation], pd.DataFrame]:
     """Implement Auditor.evaluate_calibration's summary features and bin table.
 
@@ -53,7 +55,7 @@ def calibration_bins(
     edges = np.linspace(0, 1, bins + 1)
     summary: dict[str, FeatureEvaluation] = {}
     rows = []
-    for feature in features:
+    for feature in tqdm(features, desc="Features", disable=not progress):
         summary[feature.name] = evaluate_feature(
             metrics, data, feature, n_bootstraps, config
         )
