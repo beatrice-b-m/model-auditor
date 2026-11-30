@@ -7,14 +7,12 @@ true negatives, and false negatives from prediction data.
 Built-in transforms compute vectorized 0/1 indicators and mutate the supplied
 DataFrame by adding or replacing a column. Auditor uses these on private slices.
 Direct callers should pass a copy when they need to preserve their input.
-row_call remains available for individual rows and custom input implementations;
-it is optional for custom inputs, because evaluation only calls data_transform.
 Register custom inputs with Auditor.register_metric_input().
 """
 
 from collections.abc import Mapping
 from types import MappingProxyType
-from typing import Protocol, Union, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 import pandas as pd
 
@@ -34,44 +32,32 @@ class AuditorMetricInput(Protocol):
             the Auditor applies inputs in dependency order.
 
     Notes:
-        Evaluation calls only data_transform. row_call is an optional per-row
-        helper: subclasses inherit a placeholder and may override it, and
-        structural implementations registered with
-        Auditor.register_metric_input() need not define it. Values must depend
-        only on their own row.
+        Implementations need not subclass this protocol; any object with these
+        attributes and a vectorized data_transform matches it, including at
+        runtime with isinstance(). Register custom inputs with
+        Auditor.register_metric_input().
     """
 
     name: str
     label: str
     inputs: list[str]
 
-    def row_call(self, row: pd.Series) -> Union[int, float]:
-        """Calculate the metric input value for a single row.
-
-        Args:
-            row: A single row from the DataFrame as a pandas Series.
-
-        Returns:
-            The computed input value (typically 0 or 1 for binary indicators).
-        """
-        raise NotImplementedError
-
     def data_transform(self, data: pd.DataFrame) -> pd.DataFrame:
-        """Apply the row_call function to add a new column to the DataFrame.
+        """Add this input's column to a private evaluation frame.
 
         Args:
-            data: DataFrame to transform.
+            data: Frame holding every column named in ``inputs``.
 
         Returns:
-            The same DataFrame, mutated by adding or overwriting self.name.
-            The default protocol implementation uses row-wise apply; built-in
-            classes override it with vectorized transforms.
+            A DataFrame with the same rows and a ``name`` column. Implementations
+            may add the column to ``data`` in place and return it; the Auditor
+            passes private frames. Values must depend only on their own row, so
+            resampled rows carry correct values.
 
         Raises:
-            KeyError: An input required by row_call is absent.
+            KeyError: A required input column is missing.
         """
-        data[self.name] = data.apply(self.row_call, axis=1)
-        return data
+        ...
 
 
 class TruePositives(AuditorMetricInput):
@@ -84,17 +70,6 @@ class TruePositives(AuditorMetricInput):
     name: str = "tp"
     label: str = "TP"
     inputs: list[str] = ["_truth", "_binary_pred"]
-
-    def row_call(self, row: pd.Series) -> int:
-        """Check if the row is a true positive.
-
-        Args:
-            row: Series with '_truth' and '_binary_pred' columns.
-
-        Returns:
-            1 if both truth and prediction are 1, else 0.
-        """
-        return int((row["_truth"] == 1.0) & (row["_binary_pred"] == 1.0))
 
     def data_transform(self, data: pd.DataFrame) -> pd.DataFrame:
         """Add or replace the tp indicator column using vectorized comparisons.
@@ -126,17 +101,6 @@ class FalsePositives(AuditorMetricInput):
     label: str = "FP"
     inputs: list[str] = ["_truth", "_binary_pred"]
 
-    def row_call(self, row: pd.Series) -> int:
-        """Check if the row is a false positive.
-
-        Args:
-            row: Series with '_truth' and '_binary_pred' columns.
-
-        Returns:
-            1 if truth is 0 and prediction is 1, else 0.
-        """
-        return int((row["_truth"] == 0.0) & (row["_binary_pred"] == 1.0))
-
     def data_transform(self, data: pd.DataFrame) -> pd.DataFrame:
         """Add or replace the fp indicator column using vectorized comparisons.
 
@@ -167,17 +131,6 @@ class TrueNegatives(AuditorMetricInput):
     label: str = "TN"
     inputs: list[str] = ["_truth", "_binary_pred"]
 
-    def row_call(self, row: pd.Series) -> int:
-        """Check if the row is a true negative.
-
-        Args:
-            row: Series with '_truth' and '_binary_pred' columns.
-
-        Returns:
-            1 if both truth and prediction are 0, else 0.
-        """
-        return int((row["_truth"] == 0.0) & (row["_binary_pred"] == 0.0))
-
     def data_transform(self, data: pd.DataFrame) -> pd.DataFrame:
         """Add or replace the tn indicator column using vectorized comparisons.
 
@@ -207,17 +160,6 @@ class FalseNegatives(AuditorMetricInput):
     name: str = "fn"
     label: str = "FN"
     inputs: list[str] = ["_truth", "_binary_pred"]
-
-    def row_call(self, row: pd.Series) -> int:
-        """Check if the row is a false negative.
-
-        Args:
-            row: Series with '_truth' and '_binary_pred' columns.
-
-        Returns:
-            1 if truth is 1 and prediction is 0, else 0.
-        """
-        return int((row["_truth"] == 1.0) & (row["_binary_pred"] == 0.0))
 
     def data_transform(self, data: pd.DataFrame) -> pd.DataFrame:
         """Add or replace the fn indicator column using vectorized comparisons.

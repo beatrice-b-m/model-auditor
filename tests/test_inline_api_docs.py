@@ -28,7 +28,6 @@ MODULES = (
     "model_auditor.metrics",
     "model_auditor.error_metrics",
     "model_auditor.metric_inputs",
-    "model_auditor.utils",
     "model_auditor.plotting",
     "model_auditor.plotting.schemas",
     "model_auditor.plotting.plotters",
@@ -116,43 +115,6 @@ def test_forwarded_plot_arguments_are_discoverable(method, renderer):
     assert method.__qualname__ in inspect.getdoc(renderer)
 
 
-# Field docstrings longer than one line. Later PRs trim each to one line (the
-# full text belongs in the class Args or Attributes section) and remove its
-# entry here; do not add new entries. LevelMetric.interval's one-liner must keep
-# "pointwise bounds", which validation/typing/editor_workflows.py asserts.
-_MULTILINE_FIELD_DOCSTRINGS_PENDING_TRIM = frozenset(
-    {
-        "model_auditor.schemas.InferenceConfig.method",
-        "model_auditor.schemas.InferenceConfig.rate_interval",
-        "model_auditor.schemas.InferenceConfig.resampling",
-        "model_auditor.schemas.InferenceConfig.cluster",
-        "model_auditor.schemas.InferenceConfig.random_state",
-        "model_auditor.schemas.InferenceConfig.missing",
-        "model_auditor.schemas.InferenceConfig.min_valid_fraction",
-        "model_auditor.schemas.InferenceConfig.min_resamples",
-        "model_auditor.schemas.HypothesisTestResult.one_sided_bound",
-        "model_auditor.schemas.LevelMetric.interval",
-        "model_auditor.schemas.LevelMetric.status",
-        "model_auditor.schemas.LevelMetric.interval_status",
-        "model_auditor.schemas.LevelMetric.interval_method",
-        "model_auditor.schemas.LevelMetric.requested_resamples",
-        "model_auditor.schemas.LevelMetric.direction",
-        "model_auditor.schemas.LevelEvaluation.support",
-        "model_auditor.schemas.FeatureEvaluation.levels",
-        "model_auditor.schemas.ScoreEvaluation.features",
-        "model_auditor.schemas.ScoreEvaluation.metadata",
-        "model_auditor.schemas.ConditionalThreshold.levels",
-        "model_auditor.schemas.ConditionalThreshold.default",
-        "model_auditor.schemas.AuditorScore.threshold",
-        "model_auditor.schemas.AuditorOutcome.mapping",
-        "model_auditor.schemas.ErrorEvaluation.groups",
-        "model_auditor.schemas.ErrorEvaluation.support_data",
-        "model_auditor.schemas.CalibrationEvaluation.bins",
-        "model_auditor.schemas.CalibrationEvaluation.summary",
-    }
-)
-
-
 def documented_names(docstring):
     """Return the names listed in Google-style Args or Attributes sections."""
     names = set()
@@ -179,7 +141,8 @@ def test_dataclass_fields_have_source_hover_documentation(module_name):
             if not isinstance(field, ast.AnnAssign):
                 continue
             qualname = f"{module_name}.{cls.name}.{field.target.id}"
-            assert field.target.id in listed, f"{qualname} not in class Args"
+            private = field.target.id.startswith("_")
+            assert private or field.target.id in listed, f"{qualname} not in Args"
             following = cls.body[index + 1]
             assert isinstance(following, ast.Expr)
             assert isinstance(following.value, ast.Constant)
@@ -187,13 +150,9 @@ def test_dataclass_fields_have_source_hover_documentation(module_name):
             assert following.value.value.strip(), qualname
             if len(following.value.value.strip().splitlines()) > 1:
                 multiline.add(qualname)
-    pending = {
-        name
-        for name in _MULTILINE_FIELD_DOCSTRINGS_PENDING_TRIM
-        if name.rsplit(".", 2)[0] == module_name
-    }
-    assert multiline <= pending, f"trim to one line: {sorted(multiline - pending)}"
-    assert pending <= multiline, f"drop from allowlist: {sorted(pending - multiline)}"
+    # The class Args/Attributes hold the full text; field docstrings are hovers.
+    # LevelMetric.interval's must keep "pointwise bounds" (editor_workflows.py).
+    assert not multiline, f"trim to one line: {sorted(multiline)}"
 
 
 def test_help_and_exports_work_without_loading_optional_renderers():

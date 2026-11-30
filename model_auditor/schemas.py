@@ -7,6 +7,12 @@ and ``AuditorOutcome`` describe what to evaluate and how. Results follow:
 ``FeatureEvaluation``, ``ScoreEvaluation``, ``ErrorEvaluation`` and
 ``CalibrationEvaluation`` store evaluation output for features, scores and
 outcomes at each level of aggregation, with their DataFrame exports.
+
+Result objects are mutable: their arguments are public fields, and supplied
+containers are retained by reference. Estimates keep NaN and infinity, which
+strict JSON consumers must encode explicitly. Numeric exports copy provenance
+into ``DataFrame.attrs["metadata"]``; file formats such as CSV drop attrs, so
+serialize it separately. Formatted exports (``to_dataframe()``) hold strings.
 """
 
 from __future__ import annotations
@@ -66,34 +72,21 @@ class InferenceConfig:
     confidence_level: float = 0.95
     """Pointwise coverage probability in (0, 1); default 0.95."""
     method: Literal["auto", "bootstrap"] = "auto"
-    """"auto" (default) uses analytic intervals for IID binomial rates
-    and odds ratios, otherwise percentile bootstrap. "bootstrap" forces
-    resampling. Neither policy refits models or corrects selection bias."""
+    """"auto" (default): analytic where valid, else bootstrap; or "bootstrap"."""
     rate_interval: Literal["wilson", "exact"] = "wilson"
-    """"wilson" (default) approximate binomial interval, or "exact"
-    for conservative Clopper-Pearson. Applies only to IID auto rates."""
+    """"wilson" (default) or "exact" (Clopper-Pearson) for IID auto rates."""
     resampling: Literal["iid", "stratified", "cluster"] = "iid"
-    """"iid" (default) samples rows; "stratified" samples within truth
-    classes, fixing observed class sizes; "cluster" samples whole clusters
-    with replacement while retaining a row-weighted estimand."""
+    """Resampling unit: "iid" (default), "stratified" or "cluster"."""
     cluster: Optional[str] = None
-    """Column of nonmissing cluster IDs; required exactly when resampling
-    is "cluster", otherwise None (default). Intervals need >=2 clusters."""
+    """Cluster ID column, required exactly when resampling="cluster"."""
     random_state: Optional[int] = None
-    """Nonnegative integer seed or None (default, nondeterministic).
-    Uses local generators; never consumes NumPy's global random state."""
+    """Nonnegative integer seed, or None (default, nondeterministic)."""
     missing: Literal["exclude", "include", "error"] = "exclude"
-    """Feature-level policy: "exclude" (default) drops missing levels per
-    feature and records excluded_n; "include" labels them "(Missing)";
-    "error" rejects missing levels. Truth/scores must always be nonmissing."""
+    """Missing feature values: "exclude" (default), "include" or "error"."""
     min_valid_fraction: float = 0.95
-    """Required fraction of finite bootstrap estimates in
-    (0, 1]; default 0.95. Intervals from fewer than all valid resamples
-    are explicitly marked conditional_on_valid_resamples."""
+    """Required fraction of finite bootstrap estimates; default 0.95."""
     min_resamples: int = 100
-    """Minimum finite resamples, integer >=2; default 100.
-    Degenerate distributions also suppress intervals except recognized
-    identical-model contrasts. Inspect LevelMetric.interval_status."""
+    """Minimum finite resamples for an interval, >=2; default 100."""
 
     def __post_init__(self) -> None:
         if not np.isfinite(self.confidence_level) or not 0 < self.confidence_level < 1:
@@ -168,11 +161,9 @@ class ConditionalThreshold:
     feature: str
     """Existing column used for lookup; need not be registered as a subgroup."""
     levels: dict[Any, float]
-    """Mapping of original feature values (not display strings) to finite
-    numeric thresholds. Uses exact pandas mapping semantics."""
+    """Original feature values mapped to finite thresholds."""
     default: Optional[float] = None
-    """Finite fallback for unmapped or missing values; default None.
-    Missing/unmapped rows without a default raise ValueError during use."""
+    """Finite fallback for unmapped or missing values; default None."""
 
 
 ThresholdSpec = float | ConditionalThreshold
@@ -199,9 +190,7 @@ class AuditorScore:
     label: Optional[str] = None
     """Display label for the score (defaults to name if None)."""
     threshold: Optional[ThresholdSpec] = None
-    """Optional scalar or conditional threshold; default None.
-    Scores >= threshold are positive. Only decision metrics require a
-    threshold. Stored by reference and validated at evaluation time."""
+    """Optional scalar or conditional threshold; default None."""
 
 
 @dataclass
@@ -222,11 +211,7 @@ class AuditorOutcome:
     name: str
     """Column name in the DataFrame containing ground truth labels."""
     mapping: Optional[dict[Any, int]] = None
-    """Optional dictionary to convert outcome values to binary (0/1),
-    e.g., {"positive": 1, "negative": 0}. Default None uses values
-    directly. Unmapped values become missing; evaluation rejects them.
-    The dataclass retains mapping by reference; Auditor registration
-    deep-copies it."""
+    """Optional mapping from outcome values to 0/1; default None."""
 
 
 @dataclass
@@ -277,8 +262,7 @@ class HypothesisTestResult:
     null_boundary: Optional[float] = None
     """Boundary of the one-sided null hypothesis; None for equivalence."""
     one_sided_bound: Optional[float] = None
-    """Percentile bound at level 1 - alpha on the favourable side's edge;
-    None for equivalence or an undefined decision."""
+    """Percentile bound at level 1 - alpha; None for equivalence or undefined."""
     equivalence_boundaries: Optional[tuple[float, float]] = None
     """(lower, upper) null boundaries for equivalence; None otherwise."""
     equivalence_bounds: Optional[tuple[float, float]] = None
@@ -335,8 +319,8 @@ class LevelMetric:
             for this metric; None (default) otherwise.
 
     Notes:
-        All arguments are public mutable fields. Dataclasses.asdict() preserves
-        NaN/infinity; strict JSON consumers must explicitly encode these values."""
+        Absent intervals do not imply certainty, and a percentile interval need
+        not contain score. Mutability and serialization: see the module docstring."""
 
     name: str
     """Stable metric identifier used as the dictionary key."""
@@ -345,31 +329,23 @@ class LevelMetric:
     score: Union[float, int, np.integer]
     """Original-sample estimate; NaN when undefined, infinity when unbounded."""
     interval: Optional[tuple[float, float]] = None
-    """Optional (lower, upper) pointwise bounds; default None. Absence
-    does not imply certainty. A percentile interval need not contain score."""
+    """Optional (lower, upper) pointwise bounds; default None."""
     status: str = "ok"
-    """Estimate status, normally "ok", "undefined" or "unbounded";
-    default "ok". Direct construction does not infer status from score."""
+    """Estimate status: "ok" (default), "undefined" or "unbounded"."""
     interval_status: str = "not_requested"
-    """Default "not_requested". Evaluation may set "ok",
-    "undefined_estimate", "insufficient_clusters", "insufficient_resamples",
-    "too_many_invalid_resamples", "degenerate_distribution" or
-    "conditional_on_valid_resamples". Check this when interval is None."""
+    """Why an interval is present or absent; default "not_requested"."""
     interval_method: Optional[str] = None
-    """None (default), "wilson", "clopper_pearson",
-    "conditional_exact", or an iid/stratified/cluster "_percentile" method."""
+    """How the interval was computed, or None (default)."""
     denominator: Optional[int] = None
     """Binomial rate denominator when available; default None."""
     valid_resamples: int = 0
     """Finite bootstrap estimate count; default 0."""
     requested_resamples: int = 0
-    """Actual attempted bootstrap count; default 0, including
-    for analytic intervals that did not require resampling."""
+    """Attempted bootstrap count; default 0."""
     nonfinite_resamples: int = 0
     """NaN/infinite bootstrap estimate count; default 0."""
     direction: Optional[str] = None
-    """"higher", "lower", "none" or None (default, unknown). Used for
-    optional styling ranks; comparison tests read the metric's own direction."""
+    """"higher", "lower", "none" or None (default); used for styling ranks."""
     parameters: dict[str, Any] = field(default_factory=dict)
     """Metric configuration metadata; new empty dict by default."""
     hypothesis: Optional[HypothesisTestResult] = None
@@ -388,17 +364,15 @@ class LevelEvaluation:
             evaluation additionally records n_clusters.
 
     Notes:
-        Arguments are public fields and supplied containers are stored by reference.
-        Metrics and exported columns retain dictionary insertion order."""
+        Metrics and exported columns retain dictionary insertion order.
+        Mutability and serialization: see the module docstring."""
 
     name: str
     """String representation of the subgroup level."""
     metrics: dict[str, LevelMetric] = field(default_factory=dict)
     """Mapping from metric ID to LevelMetric; new empty dict by default."""
     support: dict[str, int] = field(default_factory=dict)
-    """New empty dict by default. Evaluation records n, n_pos, n_neg,
-    and, when predictions exist, n_pred_pos and n_pred_neg. Cluster metric
-    evaluation additionally records n_clusters."""
+    """Support counts such as n, n_pos and n_neg; new empty dict by default."""
 
     def update(
         self,
@@ -456,9 +430,10 @@ class LevelEvaluation:
             metric_labels: Use display labels if True; default False uses stable IDs.
             low_color: Low-tier background; default #f8d7da.
             medium_color: Middle-tier background; default #fff3cd.
-            high_color: Background color for high performance tier; default #d4edda.
-            rank: False (default) keeps neutral formatting. True applies relative
-                ranks within features using known higher/lower directions.
+            high_color: High-tier background; default #d4edda.
+            rank: False (default) keeps neutral formatting. True colors each metric
+                whose direction is "higher" or "lower" by its rank tercile within
+                the feature; metrics without such a direction stay neutral.
 
         Returns:
             New pandas Styler with neutral formatting unless rank=True. Requires
@@ -492,17 +467,15 @@ class FeatureEvaluation:
         total_n: Rows before this feature's exclusions; default 0.
 
     Notes:
-        Arguments are public fields. Supplied containers are retained by reference.
-        Missing levels can instead be included or rejected through InferenceConfig."""
+        Missing levels can instead be included or rejected through InferenceConfig.
+        Mutability and serialization: see the module docstring."""
 
     name: str
     """Stable feature column name."""
     label: str
     """Display label used in formatted DataFrame indexes."""
     levels: dict[str, LevelEvaluation] = field(default_factory=dict)
-    """Mapping from string level labels to LevelEvaluation; new empty dict
-    by default. Evaluation preserves categorical declaration order, including
-    unobserved levels; noncategorical levels are sorted as strings."""
+    """Level label to LevelEvaluation, in display order."""
     excluded_n: int = 0
     """Rows excluded for missing values of this feature; default 0."""
     total_n: int = 0
@@ -570,26 +543,20 @@ class FeatureEvaluation:
         high_color: str = "#d4edda",
         rank: bool = False,
     ) -> Styler:
-        """Convert feature evaluation to a styled pandas DataFrame for Jupyter display.
+        """Styled to_dataframe(); same options as LevelEvaluation.style_dataframe().
 
-        Neutral by default. Set rank=True for descriptive within-feature ranks;
-        colors do not express significance, equivalence, or practical importance.
+        Ranks compare levels within each feature, never across features.
 
         Args:
-            n_decimals: Decimal places for display; default 3. Estimates are unchanged.
+            n_decimals: Decimal places for display; default 3.
             metric_labels: Use display labels if True; default False uses stable IDs.
             low_color: Low-tier background; default #f8d7da.
             medium_color: Middle-tier background; default #fff3cd.
-            high_color: Background color for high performance tier; default #d4edda.
-            rank: False (default) keeps neutral formatting. True applies relative
-                ranks within features using known higher/lower directions.
+            high_color: High-tier background; default #d4edda.
+            rank: True ranks metrics with a higher/lower direction; default False.
 
         Returns:
-            New pandas Styler with neutral formatting unless rank=True. Requires
-            the styling extra (Jinja2); does not mutate result objects.
-
-        Raises:
-            ImportError: The optional styling dependency is unavailable.
+            New pandas Styler. Requires the styling extra (Jinja2).
         """
         return _tables.style_table(
             self._rows(),
@@ -675,24 +642,18 @@ class ScoreEvaluation:
             and estimand. Supplied dictionaries are retained by reference.
 
     Notes:
-        Arguments are public fields. Navigate results as
-        ``result.features[feature].levels[level].metrics[metric]``. Numeric exports
-        preserve NaN/infinity and copy metadata; formatted exports contain strings.
-        DataFrame attrs are not preserved by every file format: serialize provenance
-        separately when exporting CSV, and encode NaN/infinity for strict JSON."""
+        Navigate results as
+        ``result.features[feature].levels[level].metrics[metric]``.
+        Mutability and serialization: see the module docstring."""
 
     name: str
     """Stable score identifier (or confusion group key for error results)."""
     label: str
     """Display label for this evaluation."""
     features: dict[str, FeatureEvaluation] = field(default_factory=dict)
-    """Mapping to FeatureEvaluation, new empty dict by default.
-    Evaluations normally place "overall" first, then registered features;
-    group comparisons contain only the requested feature."""
+    """Feature name to FeatureEvaluation, "overall" first when evaluated."""
     metadata: dict[str, Any] = field(default_factory=dict)
-    """Provenance mapping, new empty dict by default. Evaluation records
-    version, metric parameters, threshold, outcome mapping, cohort, inference
-    and estimand. Supplied dictionaries are retained by reference."""
+    """Evaluation provenance; new empty dict by default."""
 
     def to_numeric_dataframe(self) -> pd.DataFrame:
         """Unrounded long-form results, support, diagnostics, and stable IDs.
@@ -787,26 +748,20 @@ class ScoreEvaluation:
         high_color: str = "#d4edda",
         rank: bool = False,
     ) -> Styler:
-        """Convert score evaluation to a styled pandas DataFrame for Jupyter display.
+        """Styled to_dataframe(); same options as LevelEvaluation.style_dataframe().
 
-        Neutral by default. Set rank=True for descriptive within-feature ranks;
-        colors do not express significance, equivalence, or practical importance.
+        Ranks compare levels within each feature, never across features.
 
         Args:
-            n_decimals: Decimal places for display; default 3. Estimates are unchanged.
+            n_decimals: Decimal places for display; default 3.
             metric_labels: Use display labels if True; default False uses stable IDs.
             low_color: Low-tier background; default #f8d7da.
             medium_color: Middle-tier background; default #fff3cd.
-            high_color: Background color for high performance tier; default #d4edda.
-            rank: False (default) keeps neutral formatting. True applies relative
-                ranks within features using known higher/lower directions.
+            high_color: High-tier background; default #d4edda.
+            rank: True ranks metrics with a higher/lower direction; default False.
 
         Returns:
-            New pandas Styler with neutral formatting unless rank=True. Requires
-            the styling extra (Jinja2); does not mutate result objects.
-
-        Raises:
-            ImportError: The optional styling dependency is unavailable.
+            New pandas Styler. Requires the styling extra (Jinja2).
         """
         return _tables.style_table(
             self._rows(),
@@ -910,18 +865,19 @@ class ErrorEvaluation:
             dict by default, ordered tp, tn, fp, fn in evaluated results.
         global_total_n: Row count before per-feature exclusions; default 0.
         metadata: Provenance mapping; new empty dict by default.
-        support_data: New empty dict by default. Nested group -> feature -> level
-            -> support mapping, containing n, pct_overall and pct_group. Despite
-            their names, pct fields are fractions in [0, 1], not percentages.
-            pct_group is NaN for an empty confusion group.
-            pct_overall uses global_total_n; pct_group uses all rows in that
-            confusion group after per-feature exclusions.
+        support_data: Read-only, derived from the evaluated group counts on
+            each access. Nested group -> feature -> level -> support mapping,
+            containing n (rows of that level in the group), pct_overall and
+            pct_group. Despite their names, pct fields are fractions in [0, 1],
+            not percentages. pct_overall uses global_total_n; pct_group uses all
+            rows in that confusion group after the feature's exclusions, and is
+            NaN for an empty confusion group. Empty for a hand-built result.
 
     Notes:
-        Arguments are mutable fields and supplied containers are retained by
-        reference. Wide tables show the metric named in metadata["error_metric"]
-        (default odds_ratio). NaN and infinity require explicit encoding for
-        strict JSON; DataFrame attrs need separate CSV storage.
+        Each group is a ScoreEvaluation whose name is the group key ("tp"), not
+        the score. Wide tables show the metric named in metadata["error_metric"]
+        (default odds_ratio). Mutability and serialization: see the module
+        docstring.
     """
 
     name: str
@@ -931,37 +887,46 @@ class ErrorEvaluation:
     threshold: ThresholdSpec
     """Binarization threshold used during evaluation."""
     groups: dict[str, ScoreEvaluation] = field(default_factory=dict)
-    """Dictionary mapping group keys ('tp', 'tn', 'fp', 'fn') to
-    ScoreEvaluation objects containing per-feature metrics. New empty
-    dict by default, ordered tp, tn, fp, fn in evaluated results."""
+    """Confusion group key ("tp", "tn", "fp", "fn") to ScoreEvaluation."""
     global_total_n: int = 0
     """Row count before per-feature exclusions; default 0."""
     metadata: dict[str, Any] = field(default_factory=dict)
     """Provenance mapping; new empty dict by default."""
-    # Sidecar support counts: {group_col: {feature_name: {level_name: {"n": int, "pct_overall": float, "pct_group": float}}}}
-    # Used by to_dataframe() to compute class balance, overall N, and %-of-group metrics.
-    support_data: dict[str, dict[str, dict[str, dict[str, float]]]] = field(
-        default_factory=dict
+    _group_counts: dict[str, dict[str, dict[str, int]]] = field(
+        default_factory=dict, init=False, repr=False
     )
-    """New empty dict by default. Nested group -> feature -> level
-    -> support mapping, containing n, pct_overall and pct_group. Despite
-    their names, pct fields are fractions in [0, 1], not percentages.
-    pct_group is NaN for an empty confusion group.
-    pct_overall uses global_total_n; pct_group uses all rows in that
-    confusion group after per-feature exclusions."""
+    """Rows per group, feature and level, filled by Auditor.evaluate_errors()."""
+
+    @property
+    def support_data(self) -> dict[str, dict[str, dict[str, dict[str, float]]]]:
+        """Group -> feature -> level support: n, pct_overall and pct_group.
+
+        See the class Attributes for definitions. Built anew on each access;
+        editing it does not change the result."""
+        nan = float("nan")
+        total = self.global_total_n
+        support: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
+        for group, by_feature in self._group_counts.items():
+            support[group] = {}
+            for feature, counts in by_feature.items():
+                group_n = sum(counts.values())
+                support[group][feature] = {
+                    level: {
+                        "n": n,
+                        "pct_overall": n / total if total else nan,
+                        "pct_group": n / group_n if group_n else nan,
+                    }
+                    for level, n in counts.items()
+                }
+        return support
 
     def to_numeric_dataframe(self) -> pd.DataFrame:
         """Long-form enrichment estimates and diagnostics; not error-rate contrasts.
 
         Returns:
-            New DataFrame with one row per feature/level/metric in dictionary order.
-            Columns include score, feature, level, metric, estimate, lower, upper,
-            status, interval_status, interval_method, denominator, resample counts,
-            direction, parameters, excluded_n, total_n and available support counts.
-            Missing intervals are NaN. Empty results have no fixed column schema.
-            Nested metric parameters and attrs["metadata"] are deep-copied; editing
-            the frame does not update result objects. File formats may drop attrs.
-            Adds confusion_group and uses the original score ID across groups."""
+            New DataFrame with the columns of ScoreEvaluation.to_numeric_dataframe()
+            for every group, plus confusion_group. The score column holds the
+            original score ID in every group."""
         frames = []
         for group, evaluation in self.groups.items():
             frame = evaluation.to_numeric_dataframe()
@@ -1077,20 +1042,13 @@ class CalibrationEvaluation:
         metadata: Provenance mapping; new empty dict by default.
 
     Notes:
-        Arguments are public fields retained by reference. Bin intervals are
-        pointwise for observed event frequency, not mean-prediction uncertainty
-        or simultaneous bands. Preserve metadata separately when serializing to
-        formats such as CSV that discard DataFrame attrs."""
+        Bin intervals are pointwise for observed event frequency, not
+        mean-prediction uncertainty or simultaneous bands. Mutability and
+        serialization: see the module docstring."""
 
     bins: pd.DataFrame
-    """DataFrame with feature, level, zero-based bin, bin_lower, bin_upper,
-    n, n_pos, mean_prediction, observed_frequency, lower, upper,
-    interval_status and interval_method. Bounds and frequencies use [0, 1]
-    probability units. Bins are left-closed/right-open except the final bin
-    includes 1. Empty bins have n=0 and NaN estimates. Only observed subgroup
-    levels have bin rows. attrs["metadata"] contains evaluation provenance."""
+    """Reliability bins per feature level; see the class docstring."""
     summary: ScoreEvaluation
-    """ScoreEvaluation with Brier score, log loss, calibration intercept
-    and slope, including declared unobserved categories."""
+    """ScoreEvaluation with Brier score, log loss, intercept and slope."""
     metadata: dict[str, Any] = field(default_factory=dict)
     """Provenance mapping; new empty dict by default."""

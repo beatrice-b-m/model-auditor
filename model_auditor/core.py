@@ -393,8 +393,7 @@ class Auditor:
                 ``_pred``, ``_binary_pred``, built-in confusion inputs, other
                 registered inputs, or data columns) and a callable
                 ``data_transform(data)`` that adds the ``name`` column and returns
-                a DataFrame with the same number of rows. ``row_call`` is optional
-                and never used during evaluation.
+                a DataFrame with the same number of rows.
 
         Raises:
             ValueError: The input is malformed; its name is reserved (``_truth``,
@@ -785,8 +784,8 @@ class Auditor:
                 features={name: result for name, (result, _) in by_feature.items()},
                 metadata=deepcopy(error_eval.metadata),
             )
-            error_eval.support_data[group_col] = {
-                name: support for name, (_, support) in by_feature.items()
+            error_eval._group_counts[group_col] = {
+                name: counts for name, (_, counts) in by_feature.items()
             }
         return error_eval
 
