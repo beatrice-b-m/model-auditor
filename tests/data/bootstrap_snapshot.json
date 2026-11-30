@@ -25449,6 +25449,1766 @@
 }
 }
 },
+"evaluate_calibration/iid": {
+"bins": [
+{
+"bin": 0,
+"bin_lower": {
+"float": "0x0.0p+0"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-3"
+},
+"feature": "overall",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "Overall",
+"lower": {
+"float": "0x0.0p+0"
+},
+"mean_prediction": {
+"float": "0x1.d543998961720p-4"
+},
+"n": 34,
+"n_pos": 0,
+"observed_frequency": {
+"float": "0x0.0p+0"
+},
+"upper": {
+"float": "0x1.9fcdb9a28136fp-4"
+}
+},
+{
+"bin": 1,
+"bin_lower": {
+"float": "0x1.999999999999ap-3"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-2"
+},
+"feature": "overall",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "Overall",
+"lower": {
+"float": "0x1.a18611fe6bc86p-5"
+},
+"mean_prediction": {
+"float": "0x1.40dd092615bb0p-2"
+},
+"n": 55,
+"n_pos": 6,
+"observed_frequency": {
+"float": "0x1.bed61bed61bedp-4"
+},
+"upper": {
+"float": "0x1.befcbc1b84ea4p-3"
+}
+},
+{
+"bin": 2,
+"bin_lower": {
+"float": "0x1.999999999999ap-2"
+},
+"bin_upper": {
+"float": "0x1.3333333333334p-1"
+},
+"feature": "overall",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "Overall",
+"lower": {
+"float": "0x1.c4802d7bc9b8cp-3"
+},
+"mean_prediction": {
+"float": "0x1.fd991c1fc4c3ap-2"
+},
+"n": 69,
+"n_pos": 22,
+"observed_frequency": {
+"float": "0x1.467e2519f8946p-2"
+},
+"upper": {
+"float": "0x1.be4d2ba6fabe8p-2"
+}
+},
+{
+"bin": 3,
+"bin_lower": {
+"float": "0x1.3333333333334p-1"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-1"
+},
+"feature": "overall",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "Overall",
+"lower": {
+"float": "0x1.088e1d3ef3d56p-1"
+},
+"mean_prediction": {
+"float": "0x1.5d55f31252cb9p-1"
+},
+"n": 47,
+"n_pos": 31,
+"observed_frequency": {
+"float": "0x1.51b3bea3677d4p-1"
+},
+"upper": {
+"float": "0x1.8e80b0211a084p-1"
+}
+},
+{
+"bin": 4,
+"bin_lower": {
+"float": "0x1.999999999999ap-1"
+},
+"bin_upper": {
+"float": "0x1.0000000000000p+0"
+},
+"feature": "overall",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "Overall",
+"lower": {
+"float": "0x1.cd5cd960d9773p-1"
+},
+"mean_prediction": {
+"float": "0x1.d3d39d9aec44fp-1"
+},
+"n": 35,
+"n_pos": 35,
+"observed_frequency": {
+"float": "0x1.0000000000000p+0"
+},
+"upper": {
+"float": "0x1.fffffffffffffp-1"
+}
+},
+{
+"bin": 0,
+"bin_lower": {
+"float": "0x0.0p+0"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-3"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s1",
+"lower": {
+"float": "0x1.0000000000000p-54"
+},
+"mean_prediction": {
+"float": "0x1.9923197cbef8ap-4"
+},
+"n": 7,
+"n_pos": 0,
+"observed_frequency": {
+"float": "0x0.0p+0"
+},
+"upper": {
+"float": "0x1.6ad598fa5b01dp-2"
+}
+},
+{
+"bin": 1,
+"bin_lower": {
+"float": "0x1.999999999999ap-3"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-2"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s1",
+"lower": {
+"float": "0x1.ad01385e9dfa8p-5"
+},
+"mean_prediction": {
+"float": "0x1.41a244b627d2cp-2"
+},
+"n": 20,
+"n_pos": 3,
+"observed_frequency": {
+"float": "0x1.3333333333333p-3"
+},
+"upper": {
+"float": "0x1.7111a493b1269p-2"
+}
+},
+{
+"bin": 2,
+"bin_lower": {
+"float": "0x1.999999999999ap-2"
+},
+"bin_upper": {
+"float": "0x1.3333333333334p-1"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s1",
+"lower": {
+"float": "0x1.2b6374354cd00p-2"
+},
+"mean_prediction": {
+"float": "0x1.fb236ca88ce92p-2"
+},
+"n": 23,
+"n_pos": 11,
+"observed_frequency": {
+"float": "0x1.e9bd37a6f4deap-2"
+},
+"upper": {
+"float": "0x1.573b14b711708p-1"
+}
+},
+{
+"bin": 3,
+"bin_lower": {
+"float": "0x1.3333333333334p-1"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-1"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s1",
+"lower": {
+"float": "0x1.140e098d6c7f4p-1"
+},
+"mean_prediction": {
+"float": "0x1.58d7581e5afa5p-1"
+},
+"n": 26,
+"n_pos": 19,
+"observed_frequency": {
+"float": "0x1.7627627627627p-1"
+},
+"upper": {
+"float": "0x1.b9d54e34f1b5cp-1"
+}
+},
+{
+"bin": 4,
+"bin_lower": {
+"float": "0x1.999999999999ap-1"
+},
+"bin_upper": {
+"float": "0x1.0000000000000p+0"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s1",
+"lower": {
+"float": "0x1.979c9ba3b375cp-1"
+},
+"mean_prediction": {
+"float": "0x1.cf74731963c51p-1"
+},
+"n": 15,
+"n_pos": 15,
+"observed_frequency": {
+"float": "0x1.0000000000000p+0"
+},
+"upper": {
+"float": "0x1.0000000000000p+0"
+}
+},
+{
+"bin": 0,
+"bin_lower": {
+"float": "0x0.0p+0"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-3"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s2",
+"lower": {
+"float": "0x0.0p+0"
+},
+"mean_prediction": {
+"float": "0x1.b07216cc82392p-4"
+},
+"n": 15,
+"n_pos": 0,
+"observed_frequency": {
+"float": "0x0.0p+0"
+},
+"upper": {
+"float": "0x1.a18d917132294p-3"
+}
+},
+{
+"bin": 1,
+"bin_lower": {
+"float": "0x1.999999999999ap-3"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-2"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s2",
+"lower": {
+"float": "0x1.32103d3f85838p-5"
+},
+"mean_prediction": {
+"float": "0x1.428ec7299e396p-2"
+},
+"n": 15,
+"n_pos": 2,
+"observed_frequency": {
+"float": "0x1.1111111111111p-3"
+},
+"upper": {
+"float": "0x1.83e95856e5f85p-2"
+}
+},
+{
+"bin": 2,
+"bin_lower": {
+"float": "0x1.999999999999ap-2"
+},
+"bin_upper": {
+"float": "0x1.3333333333334p-1"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s2",
+"lower": {
+"float": "0x1.df4cb4ba77541p-3"
+},
+"mean_prediction": {
+"float": "0x1.0726a184d4478p-1"
+},
+"n": 25,
+"n_pos": 10,
+"observed_frequency": {
+"float": "0x1.999999999999ap-2"
+},
+"upper": {
+"float": "0x1.2f69fa7bbaa01p-1"
+}
+},
+{
+"bin": 3,
+"bin_lower": {
+"float": "0x1.3333333333334p-1"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-1"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s2",
+"lower": {
+"float": "0x1.f5ed26a3e7d76p-2"
+},
+"mean_prediction": {
+"float": "0x1.6f1fa1eb9f102p-1"
+},
+"n": 10,
+"n_pos": 8,
+"observed_frequency": {
+"float": "0x1.999999999999ap-1"
+},
+"upper": {
+"float": "0x1.e2fa8e9a791bbp-1"
+}
+},
+{
+"bin": 4,
+"bin_lower": {
+"float": "0x1.999999999999ap-1"
+},
+"bin_upper": {
+"float": "0x1.0000000000000p+0"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s2",
+"lower": {
+"float": "0x1.83d7d357e124ep-1"
+},
+"mean_prediction": {
+"float": "0x1.df3ea650df30dp-1"
+},
+"n": 12,
+"n_pos": 12,
+"observed_frequency": {
+"float": "0x1.0000000000000p+0"
+},
+"upper": {
+"float": "0x1.0000000000000p+0"
+}
+},
+{
+"bin": 0,
+"bin_lower": {
+"float": "0x0.0p+0"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-3"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s3",
+"lower": {
+"float": "0x1.0000000000000p-54"
+},
+"mean_prediction": {
+"float": "0x1.08f7f429d5321p-3"
+},
+"n": 7,
+"n_pos": 0,
+"observed_frequency": {
+"float": "0x0.0p+0"
+},
+"upper": {
+"float": "0x1.6ad598fa5b01dp-2"
+}
+},
+{
+"bin": 1,
+"bin_lower": {
+"float": "0x1.999999999999ap-3"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-2"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s3",
+"lower": {
+"float": "0x1.ec64f80d07560p-6"
+},
+"mean_prediction": {
+"float": "0x1.494fdca3526ebp-2"
+},
+"n": 6,
+"n_pos": 1,
+"observed_frequency": {
+"float": "0x1.5555555555555p-3"
+},
+"upper": {
+"float": "0x1.20837120fd3b4p-1"
+}
+},
+{
+"bin": 2,
+"bin_lower": {
+"float": "0x1.999999999999ap-2"
+},
+"bin_upper": {
+"float": "0x1.3333333333334p-1"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s3",
+"lower": {
+"float": "0x1.ec64f80d07560p-6"
+},
+"mean_prediction": {
+"float": "0x1.f9b7e93d84428p-2"
+},
+"n": 6,
+"n_pos": 1,
+"observed_frequency": {
+"float": "0x1.5555555555555p-3"
+},
+"upper": {
+"float": "0x1.20837120fd3b4p-1"
+}
+},
+{
+"bin": 3,
+"bin_lower": {
+"float": "0x1.3333333333334p-1"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-1"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s3",
+"lower": {
+"float": "0x1.808c266561ce9p-2"
+},
+"mean_prediction": {
+"float": "0x1.66b793c0ff883p-1"
+},
+"n": 5,
+"n_pos": 4,
+"observed_frequency": {
+"float": "0x1.999999999999ap-1"
+},
+"upper": {
+"float": "0x1.ed74089c31a4ep-1"
+}
+},
+{
+"bin": 4,
+"bin_lower": {
+"float": "0x1.999999999999ap-1"
+},
+"bin_upper": {
+"float": "0x1.0000000000000p+0"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s3",
+"lower": {
+"float": "0x1.59e7406c7f5a6p-1"
+},
+"mean_prediction": {
+"float": "0x1.cae5803cdfd2cp-1"
+},
+"n": 8,
+"n_pos": 8,
+"observed_frequency": {
+"float": "0x1.0000000000000p+0"
+},
+"upper": {
+"float": "0x1.0000000000000p+0"
+}
+},
+{
+"bin": 0,
+"bin_lower": {
+"float": "0x0.0p+0"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-3"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s4",
+"lower": {
+"float": "0x0.0p+0"
+},
+"mean_prediction": {
+"float": "0x1.217a335b3e39ep-3"
+},
+"n": 5,
+"n_pos": 0,
+"observed_frequency": {
+"float": "0x0.0p+0"
+},
+"upper": {
+"float": "0x1.bce8f8a3b7822p-2"
+}
+},
+{
+"bin": 1,
+"bin_lower": {
+"float": "0x1.999999999999ap-3"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-2"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s4",
+"lower": {
+"float": "0x1.0000000000000p-56"
+},
+"mean_prediction": {
+"float": "0x1.3a53a01ecf9ffp-2"
+},
+"n": 14,
+"n_pos": 0,
+"observed_frequency": {
+"float": "0x0.0p+0"
+},
+"upper": {
+"float": "0x1.b8f4dec1de858p-3"
+}
+},
+{
+"bin": 2,
+"bin_lower": {
+"float": "0x1.999999999999ap-2"
+},
+"bin_upper": {
+"float": "0x1.3333333333334p-1"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s4",
+"lower": {
+"float": "0x0.0p+0"
+},
+"mean_prediction": {
+"float": "0x1.e714fcab41162p-2"
+},
+"n": 15,
+"n_pos": 0,
+"observed_frequency": {
+"float": "0x0.0p+0"
+},
+"upper": {
+"float": "0x1.a18d917132294p-3"
+}
+},
+{
+"bin": 3,
+"bin_lower": {
+"float": "0x1.3333333333334p-1"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-1"
+},
+"feature": "site",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "s4",
+"lower": {
+"float": "0x1.0000000000000p-55"
+},
+"mean_prediction": {
+"float": "0x1.4b5913e2759c7p-1"
+},
+"n": 6,
+"n_pos": 0,
+"observed_frequency": {
+"float": "0x0.0p+0"
+},
+"upper": {
+"float": "0x1.8fb3caa43061ep-2"
+}
+},
+{
+"bin": 4,
+"bin_lower": {
+"float": "0x1.999999999999ap-1"
+},
+"bin_upper": {
+"float": "0x1.0000000000000p+0"
+},
+"feature": "site",
+"interval_method": {
+"float": "nan"
+},
+"interval_status": "undefined_estimate",
+"level": "s4",
+"lower": {
+"float": "nan"
+},
+"mean_prediction": {
+"float": "nan"
+},
+"n": 0,
+"n_pos": 0,
+"observed_frequency": {
+"float": "nan"
+},
+"upper": {
+"float": "nan"
+}
+},
+{
+"bin": 0,
+"bin_lower": {
+"float": "0x0.0p+0"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-3"
+},
+"feature": "tier",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "low",
+"lower": {
+"float": "0x0.0p+0"
+},
+"mean_prediction": {
+"float": "0x1.14332b6e19cd5p-3"
+},
+"n": 16,
+"n_pos": 0,
+"observed_frequency": {
+"float": "0x0.0p+0"
+},
+"upper": {
+"float": "0x1.8c822f0132d52p-3"
+}
+},
+{
+"bin": 1,
+"bin_lower": {
+"float": "0x1.999999999999ap-3"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-2"
+},
+"feature": "tier",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "low",
+"lower": {
+"float": "0x1.3a103f36a67a8p-4"
+},
+"mean_prediction": {
+"float": "0x1.4b6254ad324cap-2"
+},
+"n": 21,
+"n_pos": 4,
+"observed_frequency": {
+"float": "0x1.8618618618618p-3"
+},
+"upper": {
+"float": "0x1.999b148ea374dp-2"
+}
+},
+{
+"bin": 2,
+"bin_lower": {
+"float": "0x1.999999999999ap-2"
+},
+"bin_upper": {
+"float": "0x1.3333333333334p-1"
+},
+"feature": "tier",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "low",
+"lower": {
+"float": "0x1.2b084a634d81ep-3"
+},
+"mean_prediction": {
+"float": "0x1.ff0e0def99e42p-2"
+},
+"n": 34,
+"n_pos": 9,
+"observed_frequency": {
+"float": "0x1.0f0f0f0f0f0f1p-2"
+},
+"upper": {
+"float": "0x1.b984ffb44a549p-2"
+}
+},
+{
+"bin": 3,
+"bin_lower": {
+"float": "0x1.3333333333334p-1"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-1"
+},
+"feature": "tier",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "low",
+"lower": {
+"float": "0x1.100670460ac00p-1"
+},
+"mean_prediction": {
+"float": "0x1.61c4e40cb76b6p-1"
+},
+"n": 20,
+"n_pos": 15,
+"observed_frequency": {
+"float": "0x1.8000000000000p-1"
+},
+"upper": {
+"float": "0x1.c6ba10258eedep-1"
+}
+},
+{
+"bin": 4,
+"bin_lower": {
+"float": "0x1.999999999999ap-1"
+},
+"bin_upper": {
+"float": "0x1.0000000000000p+0"
+},
+"feature": "tier",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "low",
+"lower": {
+"float": "0x1.8b371556bd533p-1"
+},
+"mean_prediction": {
+"float": "0x1.cd76fadc724bcp-1"
+},
+"n": 13,
+"n_pos": 13,
+"observed_frequency": {
+"float": "0x1.0000000000000p+0"
+},
+"upper": {
+"float": "0x1.fffffffffffffp-1"
+}
+},
+{
+"bin": 0,
+"bin_lower": {
+"float": "0x0.0p+0"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-3"
+},
+"feature": "tier",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "high",
+"lower": {
+"float": "0x0.0p+0"
+},
+"mean_prediction": {
+"float": "0x1.8b5d9bea6dbfbp-4"
+},
+"n": 18,
+"n_pos": 0,
+"observed_frequency": {
+"float": "0x0.0p+0"
+},
+"upper": {
+"float": "0x1.68335dccddb9cp-3"
+}
+},
+{
+"bin": 1,
+"bin_lower": {
+"float": "0x1.999999999999ap-3"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-2"
+},
+"feature": "tier",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "high",
+"lower": {
+"float": "0x1.0ac667e7a63c4p-6"
+},
+"mean_prediction": {
+"float": "0x1.3a5d87acfc8e3p-2"
+},
+"n": 34,
+"n_pos": 2,
+"observed_frequency": {
+"float": "0x1.e1e1e1e1e1e1ep-5"
+},
+"upper": {
+"float": "0x1.87097d6153492p-3"
+}
+},
+{
+"bin": 2,
+"bin_lower": {
+"float": "0x1.999999999999ap-2"
+},
+"bin_upper": {
+"float": "0x1.3333333333334p-1"
+},
+"feature": "tier",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "high",
+"lower": {
+"float": "0x1.da6f9c9c28d9ep-3"
+},
+"mean_prediction": {
+"float": "0x1.fc2ed222ac95bp-2"
+},
+"n": 35,
+"n_pos": 13,
+"observed_frequency": {
+"float": "0x1.7c57c57c57c58p-2"
+},
+"upper": {
+"float": "0x1.12c1400932e56p-1"
+}
+},
+{
+"bin": 3,
+"bin_lower": {
+"float": "0x1.3333333333334p-1"
+},
+"bin_upper": {
+"float": "0x1.999999999999ap-1"
+},
+"feature": "tier",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "high",
+"lower": {
+"float": "0x1.a10a9a5d45ba4p-2"
+},
+"mean_prediction": {
+"float": "0x1.5a0d4091bc682p-1"
+},
+"n": 27,
+"n_pos": 16,
+"observed_frequency": {
+"float": "0x1.2f684bda12f68p-1"
+},
+"upper": {
+"float": "0x1.827c0481ebf66p-1"
+}
+},
+{
+"bin": 4,
+"bin_lower": {
+"float": "0x1.999999999999ap-1"
+},
+"bin_upper": {
+"float": "0x1.0000000000000p+0"
+},
+"feature": "tier",
+"interval_method": "wilson",
+"interval_status": "ok",
+"level": "high",
+"lower": {
+"float": "0x1.b3e3821e5479ep-1"
+},
+"mean_prediction": {
+"float": "0x1.d795fdc5a8b54p-1"
+},
+"n": 22,
+"n_pos": 22,
+"observed_frequency": {
+"float": "0x1.0000000000000p+0"
+},
+"upper": {
+"float": "0x1.0000000000000p+0"
+}
+}
+],
+"summary": {
+"overall": {
+"Overall": {
+"metrics": {
+"brier_score": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.0cb5d18ff7d5cp-3"
+},
+{
+"float": "0x1.4bd4ea1b5e184p-3"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Brier score",
+"name": "brier_score",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.2ef06a11f5762p-3"
+},
+"status": "ok",
+"valid_resamples": 30
+},
+"calibration_intercept": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration intercept",
+"name": "calibration_intercept",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"calibration_slope": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration slope",
+"name": "calibration_slope",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"log_loss": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.a4dcf69156ce7p-2"
+},
+{
+"float": "0x1.ece2528fcde17p-2"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Log loss",
+"name": "log_loss",
+"nonfinite_resamples": 0,
+"parameters": {
+"clip_epsilon": {
+"float": "0x1.0000000000000p-52"
+}
+},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.cdf806c2b9949p-2"
+},
+"status": "ok",
+"valid_resamples": 30
+}
+},
+"support": {
+"n": 240,
+"n_neg": 146,
+"n_pos": 94,
+"n_pred_neg": 127,
+"n_pred_pos": 113
+}
+}
+},
+"site": {
+"s1": {
+"metrics": {
+"brier_score": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.15321f3a2d719p-3"
+},
+{
+"float": "0x1.75d92a1a2ef6bp-3"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Brier score",
+"name": "brier_score",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.3d208e2d64d1ep-3"
+},
+"status": "ok",
+"valid_resamples": 30
+},
+"calibration_intercept": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration intercept",
+"name": "calibration_intercept",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"calibration_slope": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration slope",
+"name": "calibration_slope",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"log_loss": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.adedc279d10d3p-2"
+},
+{
+"float": "0x1.10f742343cbd5p-1"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Log loss",
+"name": "log_loss",
+"nonfinite_resamples": 0,
+"parameters": {
+"clip_epsilon": {
+"float": "0x1.0000000000000p-52"
+}
+},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.dfd3d8a9422f6p-2"
+},
+"status": "ok",
+"valid_resamples": 30
+}
+},
+"support": {
+"n": 91,
+"n_neg": 43,
+"n_pos": 48,
+"n_pred_neg": 40,
+"n_pred_pos": 51
+}
+},
+"s2": {
+"metrics": {
+"brier_score": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.e1a5da6ea22f8p-4"
+},
+{
+"float": "0x1.63d9dd2c50703p-3"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Brier score",
+"name": "brier_score",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.1e54da45cd5e5p-3"
+},
+"status": "ok",
+"valid_resamples": 30
+},
+"calibration_intercept": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration intercept",
+"name": "calibration_intercept",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"calibration_slope": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration slope",
+"name": "calibration_slope",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"log_loss": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.7e88fe550546cp-2"
+},
+{
+"float": "0x1.0271e3683befep-1"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Log loss",
+"name": "log_loss",
+"nonfinite_resamples": 0,
+"parameters": {
+"clip_epsilon": {
+"float": "0x1.0000000000000p-52"
+}
+},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.b2c61661a35a8p-2"
+},
+"status": "ok",
+"valid_resamples": 30
+}
+},
+"support": {
+"n": 77,
+"n_neg": 45,
+"n_pos": 32,
+"n_pred_neg": 41,
+"n_pred_pos": 36
+}
+},
+"s3": {
+"metrics": {
+"brier_score": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.10da4ac5d5decp-4"
+},
+{
+"float": "0x1.17ca2f689ff75p-3"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Brier score",
+"name": "brier_score",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.9e992c39ad9f6p-4"
+},
+"status": "ok",
+"valid_resamples": 30
+},
+"calibration_intercept": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": [
+{
+"float": "-0x1.dd7d178c25fe8p-1"
+},
+{
+"float": "0x1.519922068a879p-4"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Calibration intercept",
+"name": "calibration_intercept",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 30,
+"score": {
+"float": "-0x1.e377945669f12p-2"
+},
+"status": "ok",
+"valid_resamples": 30
+},
+"calibration_slope": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": "iid_percentile",
+"interval_status": "too_many_invalid_resamples",
+"label": "Calibration slope",
+"name": "calibration_slope",
+"nonfinite_resamples": 3,
+"parameters": {},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.836c24d4e79f2p+1"
+},
+"status": "ok",
+"valid_resamples": 27
+},
+"log_loss": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.099d4068148adp-2"
+},
+{
+"float": "0x1.ad243046ec6c5p-2"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Log loss",
+"name": "log_loss",
+"nonfinite_resamples": 0,
+"parameters": {
+"clip_epsilon": {
+"float": "0x1.0000000000000p-52"
+}
+},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.5f8ba34c16fecp-2"
+},
+"status": "ok",
+"valid_resamples": 30
+}
+},
+"support": {
+"n": 32,
+"n_neg": 18,
+"n_pos": 14,
+"n_pred_neg": 17,
+"n_pred_pos": 15
+}
+},
+"s4": {
+"metrics": {
+"brier_score": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.3142c20982c45p-3"
+},
+{
+"float": "0x1.cd24c2581b3bep-3"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Brier score",
+"name": "brier_score",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.7b249cb3d76bep-3"
+},
+"status": "ok",
+"valid_resamples": 30
+},
+"calibration_intercept": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration intercept",
+"name": "calibration_intercept",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"calibration_slope": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration slope",
+"name": "calibration_slope",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"log_loss": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.dea1a1672c0a3p-2"
+},
+{
+"float": "0x1.43d12166f0a28p-1"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Log loss",
+"name": "log_loss",
+"nonfinite_resamples": 0,
+"parameters": {
+"clip_epsilon": {
+"float": "0x1.0000000000000p-52"
+}
+},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.1903ca2b3b073p-1"
+},
+"status": "ok",
+"valid_resamples": 30
+}
+},
+"support": {
+"n": 40,
+"n_neg": 40,
+"n_pos": 0,
+"n_pred_neg": 29,
+"n_pred_pos": 11
+}
+}
+},
+"tier": {
+"high": {
+"metrics": {
+"brier_score": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.e360af87dfd68p-4"
+},
+{
+"float": "0x1.4328197e5a468p-3"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Brier score",
+"name": "brier_score",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.229a4745c91e9p-3"
+},
+"status": "ok",
+"valid_resamples": 30
+},
+"calibration_intercept": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration intercept",
+"name": "calibration_intercept",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"calibration_slope": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration slope",
+"name": "calibration_slope",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"log_loss": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.80712c7222a7dp-2"
+},
+{
+"float": "0x1.e4a600020cdddp-2"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Log loss",
+"name": "log_loss",
+"nonfinite_resamples": 0,
+"parameters": {
+"clip_epsilon": {
+"float": "0x1.0000000000000p-52"
+}
+},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.bdb8652732ea1p-2"
+},
+"status": "ok",
+"valid_resamples": 30
+}
+},
+"support": {
+"n": 136,
+"n_neg": 83,
+"n_pos": 53,
+"n_pred_neg": 74,
+"n_pred_pos": 62
+}
+},
+"low": {
+"metrics": {
+"brier_score": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.0eb8db1d965b2p-3"
+},
+{
+"float": "0x1.6bab1082c5decp-3"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Brier score",
+"name": "brier_score",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.3f1248ce2f72ap-3"
+},
+"status": "ok",
+"valid_resamples": 30
+},
+"calibration_intercept": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration intercept",
+"name": "calibration_intercept",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"calibration_slope": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration slope",
+"name": "calibration_slope",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"log_loss": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": [
+{
+"float": "0x1.afa36c64c7e10p-2"
+},
+{
+"float": "0x1.0bbe791f3a99ep-1"
+}
+],
+"interval_method": "iid_percentile",
+"interval_status": "ok",
+"label": "Log loss",
+"name": "log_loss",
+"nonfinite_resamples": 0,
+"parameters": {
+"clip_epsilon": {
+"float": "0x1.0000000000000p-52"
+}
+},
+"requested_resamples": 30,
+"score": {
+"float": "0x1.e3378b5307384p-2"
+},
+"status": "ok",
+"valid_resamples": 30
+}
+},
+"support": {
+"n": 104,
+"n_neg": 63,
+"n_pos": 41,
+"n_pred_neg": 53,
+"n_pred_pos": 51
+}
+},
+"mid": {
+"metrics": {
+"brier_score": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Brier score",
+"name": "brier_score",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"calibration_intercept": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration intercept",
+"name": "calibration_intercept",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"calibration_slope": {
+"denominator": null,
+"direction": "none",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Calibration slope",
+"name": "calibration_slope",
+"nonfinite_resamples": 0,
+"parameters": {},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+},
+"log_loss": {
+"denominator": null,
+"direction": "lower",
+"hypothesis": null,
+"interval": null,
+"interval_method": null,
+"interval_status": "undefined_estimate",
+"label": "Log loss",
+"name": "log_loss",
+"nonfinite_resamples": 0,
+"parameters": {
+"clip_epsilon": {
+"float": "0x1.0000000000000p-52"
+}
+},
+"requested_resamples": 0,
+"score": {
+"float": "nan"
+},
+"status": "undefined",
+"valid_resamples": 0
+}
+},
+"support": {
+"n": 0,
+"n_neg": 0,
+"n_pos": 0,
+"n_pred_neg": 0,
+"n_pred_pos": 0
+}
+}
+}
+}
+},
 "evaluate_errors/cluster": {
 "fn": {
 "overall": {

@@ -208,6 +208,13 @@ def build_snapshot() -> dict:
         out[f"compare_groups_ratio/{config_name}"] = _levels(
             auditor.compare_groups("new", "site", "s1", contrast="ratio", **shared)
         )
+    calibration = auditor.evaluate_calibration(
+        "new", bins=5, n_bootstraps=N_BOOTSTRAPS, inference=CONFIGS["iid"]
+    )
+    out["evaluate_calibration/iid"] = {
+        "summary": _levels(calibration.summary),
+        "bins": _encode(calibration.bins.to_dict(orient="records")),
+    }
     missing = missing_auditor()
     for policy in ("exclude", "include"):
         for config_name in ("iid_bootstrap", "cluster"):
