@@ -3,6 +3,9 @@
 Run: python validation/coverage.py --trials 100 --bootstraps 200
 Reports unconditional coverage, Monte Carlo SE, interval availability and width.
 These selected data-generating processes do not establish universal coverage.
+
+Every simulation goes through the public ``Auditor`` API, so engine refactors
+cannot break this script without also failing ``tests/test_validation_coverage.py``.
 """
 
 import argparse
@@ -12,72 +15,87 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from model_auditor._evaluation import evaluate_error_feature, evaluate_level
-from model_auditor.error_metrics import OddsRatio
+from model_auditor import Auditor, InferenceConfig
 from model_auditor.metrics import AUROC, Sensitivity
-from model_auditor.schemas import AuditorFeature, InferenceConfig
+
+SEED = 20260904
+SIMULATIONS = (
+    "iid_sensitivity",
+    "cluster_sensitivity",
+    "binormal_auc",
+    "sparse_null_or",
+)
+
+
+def _auditor(data, metrics=None):
+    """Register outcome ``y`` and score ``s`` (threshold 0.5) on ``data``."""
+    auditor = Auditor(data=data)
+    auditor.add_score(name="s", threshold=0.5)
+    auditor.add_outcome(name="y")
+    if metrics is not None:
+        auditor.set_metrics(metrics)
+    return auditor
+
+
+def _overall_interval(auditor, metric, bootstraps, inference):
+    result = auditor.evaluate_metrics("s", n_bootstraps=bootstraps, inference=inference)
+    return result.features["overall"].levels["Overall"].metrics[metric].interval
 
 
 def run(trials, bootstraps):
-    rng = np.random.default_rng(20260904)
-    results = {
-        key: []
-        for key in (
-            "iid_sensitivity",
-            "cluster_sensitivity",
-            "binormal_auc",
-            "sparse_null_or",
-        )
-    }
+    rng = np.random.default_rng(SEED)
+    results = {key: [] for key in SIMULATIONS}
     for i in range(trials):
         config = InferenceConfig(random_state=i)
-        success = rng.binomial(1, 0.95, size=10)
-        data = pd.DataFrame({"_truth": 1, "tp": success, "fn": 1 - success})
-        m = evaluate_level([Sensitivity()], data, "", bootstraps, config).metrics[
-            "sensitivity"
-        ]
-        results["iid_sensitivity"].append((0.95, m.interval))
 
+        # Sensitivity among 10 positives; predicted positive with probability 0.95.
+        success = rng.binomial(1, 0.95, size=10)
+        auditor = _auditor(pd.DataFrame({"y": 1, "s": success}), [Sensitivity()])
+        interval = _overall_interval(auditor, "sensitivity", bootstraps, config)
+        results["iid_sensitivity"].append((0.95, interval))
+
+        # 30 subjects, each observed 5 times with the same prediction.
         success = rng.binomial(1, 0.8, size=30)
-        data = pd.DataFrame(
-            {"subject": np.arange(30), "_truth": 1, "tp": success, "fn": 1 - success}
-        )
-        data = data.loc[data.index.repeat(5)]
+        data = pd.DataFrame({"subject": np.arange(30), "y": 1, "s": success})
+        data = data.loc[data.index.repeat(5)].reset_index(drop=True)
         clustered = InferenceConfig(
             random_state=i, resampling="cluster", cluster="subject"
         )
-        m = evaluate_level([Sensitivity()], data, "", bootstraps, clustered).metrics[
-            "sensitivity"
-        ]
-        results["cluster_sensitivity"].append((0.8, m.interval))
+        auditor = _auditor(data, [Sensitivity()])
+        interval = _overall_interval(auditor, "sensitivity", bootstraps, clustered)
+        results["cluster_sensitivity"].append((0.8, interval))
 
+        # Binormal scores with unit separation: true AUROC is Phi(1 / sqrt(2)).
         data = pd.DataFrame(
             {
-                "_truth": [0] * 50 + [1] * 50,
-                "_pred": np.r_[rng.normal(0, 1, 50), rng.normal(1, 1, 50)],
+                "y": [0] * 50 + [1] * 50,
+                "s": np.r_[rng.normal(0, 1, 50), rng.normal(1, 1, 50)],
             }
         )
-        m = evaluate_level([AUROC()], data, "", bootstraps, config).metrics["auroc"]
-        results["binormal_auc"].append((float(norm.cdf(1 / np.sqrt(2))), m.interval))
+        interval = _overall_interval(
+            _auditor(data, [AUROC()]), "auroc", bootstraps, config
+        )
+        results["binormal_auc"].append((float(norm.cdf(1 / np.sqrt(2))), interval))
 
+        # 20 negatives; false-positive membership independent of group g (true OR 1).
         cells = rng.multinomial(20, [0.25] * 4)
         data = pd.DataFrame(
             {
                 "g": ["A"] * int(cells[0] + cells[1])
                 + ["B"] * int(cells[2] + cells[3]),
-                "fp": [1] * int(cells[0])
+                "s": [1] * int(cells[0])
                 + [0] * int(cells[1])
                 + [1] * int(cells[2])
                 + [0] * int(cells[3]),
-                "_truth": [0] * 20,
+                "y": [0] * 20,
             }
         )
-        result, _ = evaluate_error_feature(
-            data, "fp", AuditorFeature("g"), OddsRatio(), bootstraps, 20, config
-        )
-        metric = result.levels.get("A")
+        auditor = _auditor(data)
+        auditor.add_feature(name="g")
+        errors = auditor.evaluate_errors("s", n_bootstraps=bootstraps, inference=config)
+        level = errors.groups["fp"].features["g"].levels.get("A")
         results["sparse_null_or"].append(
-            (1.0, metric.metrics["odds_ratio"].interval if metric else None)
+            (1.0, level.metrics["odds_ratio"].interval if level else None)
         )
     summary = {}
     for name, observations in results.items():
