@@ -25,7 +25,7 @@ python -m build
 
 Use `python -m ruff format .` to format changes. CI runs the tests on Python 3.10, 3.11, and 3.12, plus lint, formatting, and package-build checks. Matplotlib tests use the noninteractive Agg backend.
 
-The `plotting` extra installs Matplotlib and Plotly; `styling` installs Jinja2. Core evaluation must remain usable without these extras. The `dev` extra includes both plus the verification tools.
+The `plotting` extra installs Matplotlib and Plotly; `styling` installs Jinja2. Core evaluation must remain usable without these extras; a CI job installs the package without them and runs `validation/core_without_extras.py --require-no-extras`. The `dev` extra includes both plus the verification tools.
 
 Inline documentation policy is in AGENTS.md. `tests/test_inline_api_docs.py`
 runs doctest examples, checks parameter help (inherited docstrings count),
@@ -54,7 +54,7 @@ outside the checkout, and verify `model_auditor.__file__` points to that install
 | `plotting/intervals.py`, `plotting/distributions.py` | Optional Matplotlib renderers |
 | `plotting/plotters.py`, `plotting/schemas.py` | Hierarchy compilation and Plotly-compatible arrays |
 | `tests/` | Metric oracles, evaluation integration, regressions, and plotting/table behavior |
-| `validation/visuals/` | Deterministic visual examples, gallery generator, manifest verifier, release asset builder |
+| `validation/` | Development scripts outside the wheel: seeded bootstrap snapshot builder, opt-in coverage simulations, Pyright/Jedi typing checks, and `visuals/` (deterministic examples, gallery generator, manifest verifier, release asset builder) |
 
 Keep numerical evaluation independent of rendering. Internal helpers receive data and configuration explicitly. Preserve public import paths and method signatures when reorganizing implementations; underscore-prefixed modules are internal.
 
@@ -67,7 +67,7 @@ Keep numerical evaluation independent of rendering. Internal helpers receive dat
 - A metric implements `name`, `label`, `inputs`, `ci_eligible`, and `data_call(data)`. Available input columns are `_truth`, `_pred`, `_binary_pred`, and the discovered confusion indicators. Names must be unique. Built-in indicator transforms are vectorized; `row_call` remains available for individual rows and custom implementations.
 - Point estimates always use the original sample, including enrichment ORs. Undefined ratios return NaN. IID auto inference uses Wilson binomial-rate intervals (or opt-in Clopper-Pearson) and conditional exact OR intervals; other metrics/designs use diagnosed percentile resampling. Degenerate or insufficient bootstrap distributions do not receive intervals. Local random generators, confidence level, resampling unit, and missingness are configured by `InferenceConfig`. Each level draws one set of resamples shared by every metric (`compare_groups` draws one set for all levels; `evaluate_errors` draws one set for TP, TN, FP, FN and every feature that keeps the same rows), and groups clusters or strata once before drawing; seeded results must stay identical to `tests/data/bootstrap_snapshot.json` unless a change is intended.
 - Legacy metric DataFrame exports remain formatted strings and error exports numeric/MultiIndex. `to_numeric_dataframe()` adds unrounded long-form results, support, interval diagnostics and provenance. Tables are neutral by default; optional metric ranks use explicit direction metadata within each feature. Enrichment ORs have no performance coloring.
-- `split_classes=True` now overlays histograms using a configured binary outcome. The default is `False`, preserving the previous combined histogram output; the old `True` default was an unimplemented no-op.
+- `split_classes=True` overlays histograms using a configured binary outcome. The default, `False`, draws one combined histogram.
 - Youden selects a finite observed threshold; target optimization also considers a finite all-negative endpoint when representable. Both require both truth classes and explicitly identify tuning-data performance. Interval plots identify undrawn/undefined levels and can render point estimates outside percentile intervals.
 - Hierarchy custom aggregators receive a whole group DataFrame; string aggregators operate on the score Series.
 
@@ -77,7 +77,7 @@ Add tests for externally observable behavior, mathematical edge cases, and regre
 
 The core evaluates fixed binary predictions: ranking, decisions, probability accuracy/calibration, and paired model or reference-group contrasts. Inference is pointwise and conditional on supplied predictions and policies. Cluster resampling changes the sampling unit, not the row-weighted estimand. No training/refitting uncertainty, selection correction, simultaneous testing, survey weights, temporal blocks, multiclass, survival, or causal fairness claims are implied. Reject or document unsupported designs rather than silently treating them as IID.
 
-Changes in this statistical revision intentionally replace zero-denominator zeros, bootstrap-mean ORs, global RNG behavior, and default performance coloring. Preserve public aliases and positional arguments, but update regression tests for these authorized contract changes. `n_bootstraps=None` disables all intervals; positive counts request intervals, with analytic methods avoiding unnecessary resampling. Release these changes with migration notes.
+`n_bootstraps=None` disables all intervals; positive counts request intervals, with analytic methods avoiding unnecessary resampling.
 
 ## Visual examples and release assets
 
@@ -120,4 +120,4 @@ Keep the README to installation, a runnable quick start, and links. Keep this gu
 
 Versioning comes from Git tags through setuptools-scm. The release workflow runs validation before building and publishing to PyPI through OIDC; fetch full Git history so versions resolve correctly.
 
-For a release, review public behavior changes against the documentation site's `docs-source.json` provenance, then synchronize the affected site pages to that release. Do not publish unreleased checkout behavior as the site's stable API. Check the exact tagged implementation before treating a documentation mismatch as unreleased behavior; v0.1.16 already includes optional dependency extras, stricter validation, and class-splitting histograms. Import the verified release bundle in the documentation repository with its `npm run assets:import` command, which refuses bundles whose provenance or artifact hashes disagree with `docs-source.json`.
+For a release, review public behavior changes against the documentation site's `docs-source.json` provenance, then synchronize the affected site pages to that release. Do not publish unreleased checkout behavior as the site's stable API. Check the exact tagged implementation before treating a documentation mismatch as unreleased behavior. Import the verified release bundle in the documentation repository with its `npm run assets:import` command, which refuses bundles whose provenance or artifact hashes disagree with `docs-source.json`.
