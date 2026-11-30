@@ -149,12 +149,6 @@ _MULTILINE_FIELD_DOCSTRINGS_PENDING_TRIM = frozenset(
         "model_auditor.schemas.ErrorEvaluation.support_data",
         "model_auditor.schemas.CalibrationEvaluation.bins",
         "model_auditor.schemas.CalibrationEvaluation.summary",
-        "model_auditor.plotting.schemas.PlotterData.labels",
-        "model_auditor.plotting.schemas.PlotterData.ids",
-        "model_auditor.plotting.schemas.PlotterData.colors",
-        "model_auditor.plotting.schemas.HItem.query",
-        "model_auditor.plotting.schemas.HLevel.items",
-        "model_auditor.plotting.schemas.Hierarchy.levels",
     }
 )
 
