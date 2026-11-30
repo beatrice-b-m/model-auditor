@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import binomtest, norm
 from scipy.stats.contingency import odds_ratio
+from tqdm.auto import tqdm
 
 from model_auditor.error_metrics import AuditorErrorMetric
 from model_auditor.metric_inputs import CONFUSION_GROUPS
@@ -364,19 +365,24 @@ def resample_statistics(
     config: InferenceConfig,
     n_bootstraps: int,
     evaluate: _Statistic,
+    *,
+    progress: bool = False,
 ) -> Optional[dict[Hashable, np.ndarray]]:
     """Draw ``n_bootstraps`` row-position sets once and evaluate every statistic.
 
     ``evaluate`` maps drawn positions in ``data`` to ``{key: value}``. Returns
     ``{key: values}`` in draw order, or None when cluster resampling has fewer
-    than two clusters. Each call starts a fresh seeded generator.
+    than two clusters. Each call starts a fresh seeded generator. ``progress``
+    shows a transient tqdm bar over the draws.
     """
     if config.resampling == "cluster" and data[config.cluster].nunique() < 2:
         return None
     rng = np.random.default_rng(config.random_state)
     sample = make_index_sampler(data, config)
     draws: dict[Hashable, list[float]] = {}
-    for _ in range(n_bootstraps):
+    for _ in tqdm(
+        range(n_bootstraps), desc="Resamples", leave=False, disable=not progress
+    ):
         for key, value in evaluate(sample(rng)).items():
             draws.setdefault(key, []).append(value)
     return {key: np.asarray(values) for key, values in draws.items()}
@@ -620,6 +626,7 @@ def evaluate_error_features(
     metric: AuditorErrorMetric,
     n_bootstraps: Optional[int],
     config: InferenceConfig,
+    progress: bool = False,
 ) -> dict[str, dict[str, ErrorFeatureResult]]:
     """Implement Auditor.evaluate_errors(), which documents the estimand.
 
@@ -671,7 +678,13 @@ def evaluate_error_features(
     for full, pending_results, statistics in shared.values():
         summarize_resamples(
             pending_results,
-            resample_statistics(full, config, n_bootstraps, _combined(statistics)),
+            resample_statistics(
+                full,
+                config,
+                n_bootstraps,
+                _combined(statistics),
+                progress=progress,
+            ),
             config,
         )
     return results
