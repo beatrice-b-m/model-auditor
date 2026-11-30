@@ -10,6 +10,7 @@ from typing import Callable, Optional, Union
 
 import pandas as pd
 
+from model_auditor._evaluation import label_or_name
 from model_auditor.plotting.schemas import Hierarchy, HItem, HLevel, PlotterData
 
 Aggregator = Union[str, Callable[[pd.DataFrame], float]]
@@ -100,10 +101,10 @@ class HierarchyPlotter:
 
         Args:
             name: Score column name.
-            label: Color-scale title stored on PlotterData.color_label; defaults to
-                name."""
+            label: Color-scale title stored on PlotterData.color_label; None
+                (default) or "" uses name."""
         self.score_column = name
-        self.score_label = label if label is not None else name
+        self.score_label = label_or_name(label, name)
 
     def compile(self, container: str) -> PlotterData:
         """Compile root-first node arrays without creating or displaying a figure.
@@ -214,7 +215,7 @@ def _compile_hierarchy(
     datasource = data.copy()
     result = PlotterData()
     if score_column is not None:
-        result.color_label = score_label if score_label is not None else score_column
+        result.color_label = label_or_name(score_label, score_column)
     result.add(
         label=container,
         node_id=container,

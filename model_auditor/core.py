@@ -42,6 +42,7 @@ from model_auditor._evaluation import (
     describe_metric,
     evaluate_error_features,
     evaluate_feature,
+    label_or_name,
     metric_dependencies,
     prepare_feature_levels,
     validate_n_bootstraps,
@@ -176,7 +177,7 @@ class _Prepared:
     @property
     def label(self) -> str:
         """The score's display label, or its name when unlabelled."""
-        return self.score.label if self.score.label is not None else self.score.name
+        return label_or_name(self.score.label, self.score.name)
 
     def with_inputs(self) -> _Prepared:
         """Raise any input-plan problem, then apply the plan to a copy."""
@@ -326,7 +327,7 @@ class Auditor:
         Args:
             name: Column name. With data loaded, the column must exist; a feature
                 registered before add_data() is checked during evaluation.
-            label: Optional display label; None (default) uses the column name.
+            label: Optional display label; None (default) or "" uses the column name.
 
         Raises:
             ValueError: name is reserved (overall, _truth, _pred, _binary_pred,
@@ -365,7 +366,7 @@ class Auditor:
         Args:
             name: Score column; evaluation requires finite numeric values. Ranking
                 metrics accept arbitrary score scales; probability metrics require [0, 1].
-            label: Optional display label; None (default) uses name.
+            label: Optional display label; None (default) or "" uses name.
             threshold: Finite scalar or ConditionalThreshold. None (default) leaves
                 the policy unset. Required only for decision metrics and error analysis.
                 A row is positive when its score is greater than or equal to its

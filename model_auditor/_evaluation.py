@@ -29,6 +29,11 @@ ErrorFeatureResult = tuple[FeatureEvaluation, dict[str, int]]
 """One feature's evaluation for one confusion group, and its rows per level."""
 
 
+def label_or_name(label: Optional[str], name: str) -> str:
+    """The display label, or the name when the label is None or empty."""
+    return label or name
+
+
 def prepare_feature_levels(
     data: pd.DataFrame, feature: str, missing: str = "exclude"
 ) -> tuple[pd.DataFrame, Optional[list[str]]]:
@@ -489,7 +494,7 @@ def evaluate_feature(
     )
     result = FeatureEvaluation(
         name=feature.name,
-        label=feature.label or feature.name,
+        label=label_or_name(feature.label, feature.name),
         excluded_n=len(data) - len(feature_data),
         total_n=len(data),
     )
@@ -548,7 +553,7 @@ def _error_point_estimates(
         group_counts = _level_counts(group, feature.name)
         result = FeatureEvaluation(
             feature.name,
-            feature.label or feature.name,
+            label_or_name(feature.label, feature.name),
             excluded_n=len(data) - len(full),
             total_n=len(data),
         )

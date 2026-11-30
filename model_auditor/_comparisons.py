@@ -11,6 +11,7 @@ import pandas as pd
 from model_auditor._evaluation import (
     MetricInfo,
     describe_metric,
+    label_or_name,
     prepare_feature_levels,
     resample_statistics,
     summarize_resamples,
@@ -457,7 +458,7 @@ def evaluate_paired_feature(
     data, categories = prepare_feature_levels(paired, feature.name, config.missing)
     result = FeatureEvaluation(
         feature.name,
-        feature.label or feature.name,
+        label_or_name(feature.label, feature.name),
         excluded_n=len(paired) - len(data),
         total_n=len(paired),
     )
@@ -556,7 +557,7 @@ def evaluate_group_contrasts(
     )
     result = FeatureEvaluation(
         name_of,
-        feature.label or name_of,
+        label_or_name(feature.label, name_of),
         excluded_n=total_n - len(data),
         total_n=total_n,
     )
