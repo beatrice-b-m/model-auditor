@@ -793,8 +793,8 @@ class Auditor:
                 features={name: result for name, (result, _) in by_feature.items()},
                 metadata=deepcopy(error_eval.metadata),
             )
-            error_eval.support_data[group_col] = {
-                name: support for name, (_, support) in by_feature.items()
+            error_eval._group_counts[group_col] = {
+                name: counts for name, (_, counts) in by_feature.items()
             }
         return error_eval
 

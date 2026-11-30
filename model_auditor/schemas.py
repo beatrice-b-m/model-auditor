@@ -865,12 +865,13 @@ class ErrorEvaluation:
             dict by default, ordered tp, tn, fp, fn in evaluated results.
         global_total_n: Row count before per-feature exclusions; default 0.
         metadata: Provenance mapping; new empty dict by default.
-        support_data: New empty dict by default. Nested group -> feature -> level
-            -> support mapping, containing n, pct_overall and pct_group. Despite
-            their names, pct fields are fractions in [0, 1], not percentages.
-            pct_group is NaN for an empty confusion group.
-            pct_overall uses global_total_n; pct_group uses all rows in that
-            confusion group after per-feature exclusions.
+        support_data: Read-only, derived from the evaluated group counts on
+            each access. Nested group -> feature -> level -> support mapping,
+            containing n (rows of that level in the group), pct_overall and
+            pct_group. Despite their names, pct fields are fractions in [0, 1],
+            not percentages. pct_overall uses global_total_n; pct_group uses all
+            rows in that confusion group after the feature's exclusions, and is
+            NaN for an empty confusion group. Empty for a hand-built result.
 
     Notes:
         Each group is a ScoreEvaluation whose name is the group key ("tp"), not
@@ -891,10 +892,33 @@ class ErrorEvaluation:
     """Row count before per-feature exclusions; default 0."""
     metadata: dict[str, Any] = field(default_factory=dict)
     """Provenance mapping; new empty dict by default."""
-    support_data: dict[str, dict[str, dict[str, dict[str, float]]]] = field(
-        default_factory=dict
+    _group_counts: dict[str, dict[str, dict[str, int]]] = field(
+        default_factory=dict, init=False, repr=False
     )
-    """Group -> feature -> level support: n, pct_overall and pct_group."""
+    """Rows per group, feature and level, filled by Auditor.evaluate_errors()."""
+
+    @property
+    def support_data(self) -> dict[str, dict[str, dict[str, dict[str, float]]]]:
+        """Group -> feature -> level support: n, pct_overall and pct_group.
+
+        See the class Attributes for definitions. Built anew on each access;
+        editing it does not change the result."""
+        nan = float("nan")
+        total = self.global_total_n
+        support: dict[str, dict[str, dict[str, dict[str, float]]]] = {}
+        for group, by_feature in self._group_counts.items():
+            support[group] = {}
+            for feature, counts in by_feature.items():
+                group_n = sum(counts.values())
+                support[group][feature] = {
+                    level: {
+                        "n": n,
+                        "pct_overall": n / total if total else nan,
+                        "pct_group": n / group_n if group_n else nan,
+                    }
+                    for level, n in counts.items()
+                }
+        return support
 
     def to_numeric_dataframe(self) -> pd.DataFrame:
         """Long-form enrichment estimates and diagnostics; not error-rate contrasts.
