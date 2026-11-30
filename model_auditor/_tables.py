@@ -171,7 +171,7 @@ def error_metric_columns(
 
 
 def error_table(evaluation: ErrorEvaluation, metric_labels: bool) -> pd.DataFrame:
-    """Numeric wide error table; see ErrorEvaluation.to_dataframe."""
+    """Numeric wide error table; see ErrorEvaluation.to_wide_dataframe."""
     if not evaluation.groups:
         return pd.DataFrame()
     nan = float("nan")
@@ -237,15 +237,15 @@ def _estimate_text(value: float, lower: float, upper: float, n_decimals: int) ->
 
 def format_error_table(
     evaluation: ErrorEvaluation, n_decimals: int, metric_labels: bool
-) -> Styler:
-    """Formatted error table; see ErrorEvaluation.style_dataframe.
+) -> pd.DataFrame:
+    """Formatted error table; see ErrorEvaluation.to_dataframe.
 
     Estimates fold their interval into one cell, CI columns are dropped,
     integer columns get thousands separators and NaN shows as an em dash.
     """
     numeric = error_table(evaluation, metric_labels)
     if numeric.empty:
-        return numeric.style
+        return numeric
     estimate, lower, upper = error_metric_columns(evaluation, metric_labels)
     display: dict[tuple[str, str], list[str]] = {}
     for (section, column), values in numeric.items():
@@ -263,4 +263,4 @@ def format_error_table(
         else:
             cells = ["\u2014" if pd.isna(v) else f"{v:.{n_decimals}f}" for v in values]
         display[(section, column)] = cells
-    return pd.DataFrame(display, index=numeric.index, dtype=object).style
+    return pd.DataFrame(display, index=numeric.index, dtype=object)

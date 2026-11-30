@@ -1,7 +1,8 @@
 """Golden tests that pin the exact table exports of evaluation results.
 
 These tests freeze what users see from ``to_dataframe()`` and
-``style_dataframe()`` on level, feature, score and error results: column
+``style_dataframe()`` on level, feature, score and error results (and the
+numeric ``ErrorEvaluation.to_wide_dataframe()``): column
 names and order, row order, index levels and names, formatted cell text and,
 for the numeric error table, dtypes. They compare whole tables, so any
 refactor of the table-building code must reproduce the output exactly.
@@ -20,6 +21,7 @@ import pytest
 from model_auditor import Auditor, InferenceConfig
 from model_auditor.metrics import AUROC, FPR, Sensitivity, nData
 from model_auditor.schemas import (
+    ErrorEvaluation,
     FeatureEvaluation,
     HypothesisTestResult,
     LevelEvaluation,
@@ -505,7 +507,7 @@ def _expected_error_frame(labels: bool, intervals: bool) -> pd.DataFrame:
 
 class TestErrorEvaluationGolden:
     def test_to_dataframe_without_intervals(self, errors_no_intervals):
-        actual = errors_no_intervals.to_dataframe()
+        actual = errors_no_intervals.to_wide_dataframe()
         expected = _expected_error_frame(labels=False, intervals=False)
         assert actual.columns.names == [None, None]
         assert actual.dtypes[("Overall", "N")] == np.int64
@@ -513,9 +515,26 @@ class TestErrorEvaluationGolden:
         pd.testing.assert_frame_equal(actual, expected)
 
     def test_to_dataframe_with_intervals_and_labels(self, errors_with_intervals):
-        actual = errors_with_intervals.to_dataframe(metric_labels=True)
+        actual = errors_with_intervals.to_wide_dataframe(metric_labels=True)
         expected = _expected_error_frame(labels=True, intervals=True)
         pd.testing.assert_frame_equal(actual, expected, atol=1e-4)
+
+    def test_to_dataframe_is_the_formatted_table(self, errors_with_intervals):
+        table = errors_with_intervals.to_dataframe()
+        styled = errors_with_intervals.style_dataframe()
+        pd.testing.assert_frame_equal(table, styled.data)
+        assert table.index.equals(_ERROR_INDEX)
+        assert ("TP", "odds_ratio_ci_lower") not in table.columns
+        assert table.loc[("Overall", "Overall"), ("Overall", "N")] == "54"
+        assert table.loc[("Overall", "Overall"), ("TP", "odds_ratio")] == "\u2014"
+        assert table.loc[("Group", "C"), ("TP", "odds_ratio")] == "0.700 (0.175, 2.612)"
+        labelled = errors_with_intervals.to_dataframe(n_decimals=2, metric_labels=True)
+        assert labelled.loc[("Group", "C"), ("TP", "Odds Ratio")] == "0.70 (0.18, 2.61)"
+
+    def test_empty_error_tables(self):
+        empty = ErrorEvaluation(name="score", label="Risk", threshold=0.5)
+        pd.testing.assert_frame_equal(empty.to_dataframe(), pd.DataFrame())
+        pd.testing.assert_frame_equal(empty.to_wide_dataframe(), pd.DataFrame())
 
     def test_style_dataframe_cell_text(self, errors_with_intervals):
         expected = """\
@@ -579,7 +598,7 @@ class TestCustomErrorMetricGolden:
         ]
 
     def test_to_dataframe(self, errors_custom_metric):
-        actual = errors_custom_metric.to_dataframe()
+        actual = errors_custom_metric.to_wide_dataframe()
         for group in ("TP", "TN", "FP", "FN"):
             assert list(actual[group].columns) == [
                 "N",
@@ -594,7 +613,7 @@ class TestCustomErrorMetricGolden:
 
     def test_labels(self, errors_custom_metric):
         columns = list(
-            errors_custom_metric.to_dataframe(metric_labels=True)["TP"].columns
+            errors_custom_metric.to_wide_dataframe(metric_labels=True)["TP"].columns
         )
         assert columns[3:] == ["Share", "Share 95% CI Lower", "Share 95% CI Upper"]
 
