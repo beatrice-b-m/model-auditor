@@ -89,3 +89,26 @@ def test_composite_level_does_not_overwrite_a_caller_column_named_temp_feature()
     assert result.values == [3, 2, 1, 1, 1, 1]
     # Custom aggregators see only the caller's columns.
     assert all(result.colors)
+
+
+def test_composite_level_stringifies_missing_components():
+    data = pd.DataFrame(
+        {"a": ["A", "A", "A"], "b": ["x", None, None], "score": [1.0, 2.0, 3.0]}
+    )
+    plotter = HierarchyPlotter()
+    plotter.set_data(data)
+    plotter.set_features(Hierarchy([HLevel([HItem("a"), HItem("b")])]))
+    plotter.set_score("score")
+    result = plotter.compile("All")
+    # Missing components stringify (as "nan" or "None", by dtype) instead of raising.
+    assert result.labels[2] == "A & x"
+    assert result.labels[1] in ("A & nan", "A & None")
+    assert result.values == [3, 2, 1]
+
+
+def test_hierarchy_types_are_exported_with_the_plotter():
+    import model_auditor.plotting as plotting
+    import model_auditor.plotting.schemas as schemas
+
+    for name in ("Hierarchy", "HLevel", "HItem", "PlotterData"):
+        assert getattr(plotting, name) is getattr(schemas, name)
