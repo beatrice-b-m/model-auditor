@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import pytest
 
-from model_auditor.plotting.intervals import _describe_omission
 from model_auditor.schemas import (
     FeatureEvaluation,
     LevelEvaluation,
@@ -53,6 +52,14 @@ def _boxes_overlap(a, b, tolerance: float = 0.5) -> bool:
     )
 
 
+def _caption(levels: "dict[str, LevelEvaluation]") -> str:
+    """Render the clinic feature and return the figure-level caption text."""
+    figure, _ = _score_evaluation(levels).plot_metric_intervals(
+        "specificity", feature_names=["clinic"], include_overall=False
+    )["clinic"]
+    return "\n".join(text.get_text() for text in figure.texts)
+
+
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
@@ -64,25 +71,24 @@ def _boxes_overlap(a, b, tolerance: float = 0.5) -> bool:
         ("not_requested", "interval not requested"),
     ],
 )
-def test_describe_omission_maps_internal_statuses(status, expected):
-    metric = LevelMetric(
-        name="specificity",
-        label="Specificity",
-        score=float("nan"),
-        interval=None,
-        interval_status=status,
+def test_omission_caption_maps_internal_statuses(status, expected):
+    caption = _caption(
+        {
+            "Observed": _level("Observed", 0.8, (0.7, 0.9)),
+            "Omitted": _level("Omitted", float("nan"), None, interval_status=status),
+        }
     )
-    assert _describe_omission(metric) == expected
+    assert f"Omitted: {expected}" in caption
 
 
-def test_describe_omission_reports_invalid_bounds():
-    metric = LevelMetric(
-        name="specificity",
-        label="Specificity",
-        score=0.5,
-        interval=(0.9, 0.1),
+def test_omission_caption_reports_invalid_bounds():
+    caption = _caption(
+        {
+            "Observed": _level("Observed", 0.8, (0.7, 0.9)),
+            "Reversed": _level("Reversed", 0.5, (0.9, 0.1)),
+        }
     )
-    assert _describe_omission(metric) == "nonfinite or reversed interval bounds"
+    assert "Reversed: nonfinite or reversed interval bounds" in caption
 
 
 def test_rotated_annotations_do_not_overlap():
