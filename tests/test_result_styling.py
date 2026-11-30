@@ -1,10 +1,9 @@
 """Tests for result DataFrame styling functionality.
 
 Coverage:
-- Count-metric name matching (_is_count_metric)
 - CSS output with rank=True: tiers follow each metric's declared direction,
   so lower-is-better metrics (direction="lower", e.g. fpr/fnr) invert colors
-- CSS output: count-named metrics stay unranked unless include_count_metrics=True
+- CSS output: metrics without a higher/lower direction (counts) stay unranked
 - Tie/small-sample stability and custom colors
 - Backward compatibility of to_dataframe()
 
@@ -15,7 +14,6 @@ import re
 
 import pandas as pd
 
-from model_auditor._tables import _is_count_metric
 from model_auditor.schemas import (
     FeatureEvaluation,
     LevelEvaluation,
@@ -75,11 +73,16 @@ def _parse_cell_styles(html: str) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-def _make_feature(metric_name: str, scores: dict[str, float]) -> FeatureEvaluation:
+def _make_feature(
+    metric_name: str, scores: dict[str, float], direction: str | None = None
+) -> FeatureEvaluation:
     """Build a FeatureEvaluation with one metric, one level per score entry.
 
-    Insertion order determines row order in the resulting DataFrame.
+    Insertion order determines row order in the resulting DataFrame. The
+    direction defaults to "lower" for fpr/fnr and "higher" otherwise.
     """
+    if direction is None:
+        direction = "lower" if metric_name in {"fpr", "fnr"} else "higher"
     feature = FeatureEvaluation(name="test_feature", label="Test Feature")
     for level_name, score in scores.items():
         level = LevelEvaluation(name=level_name)
@@ -87,7 +90,7 @@ def _make_feature(metric_name: str, scores: dict[str, float]) -> FeatureEvaluati
             name=metric_name,
             label=metric_name.upper(),
             score=score,
-            direction="lower" if metric_name in {"fpr", "fnr"} else "higher",
+            direction=direction,
         )
         feature.levels[level_name] = level
     return feature
@@ -103,47 +106,6 @@ LOW_COLOR = "#f8d7da"
 
 
 # ===========================================================================
-# TestHelperFunctions
-# ===========================================================================
-
-
-class TestHelperFunctions:
-    """Unit tests for the count-metric helper used by styling."""
-
-    # -- _is_count_metric ----------------------------------------------------
-
-    def test_is_count_metric_performance_metrics(self):
-        """Standard performance metrics are NOT count metrics."""
-        for name in ("accuracy", "precision", "recall", "f1", "auc", "mcc"):
-            assert not _is_count_metric(name), f"should not be count: {name}"
-
-    def test_is_count_metric_rate_metrics_not_count(self):
-        """Rate metrics tpr/tnr/fpr/fnr are NOT count metrics.
-
-        This is the core correctness invariant fixed by moving from prefix
-        matching to exact-name matching.  With prefix matching, 'tpr' would
-        match the 'TP' prefix and get incorrectly classified.
-        """
-        for name in ("tpr", "tnr", "fpr", "fnr", "TPR", "TNR", "FPR", "FNR"):
-            assert not _is_count_metric(name), f"rate metric must not be count: {name}"
-
-    def test_is_count_metric_exact_counts(self):
-        """Known count metric names are correctly identified."""
-        for name in ("N", "TP", "TN", "FP", "FN", "POS", "NEG", "POS.", "NEG."):
-            assert _is_count_metric(name), f"should be count: {name}"
-
-    def test_is_count_metric_underscore_counts(self):
-        """Underscore-prefixed count names are correctly identified."""
-        for name in ("N_TP", "N_TN", "N_FP", "N_FN", "N_POS", "N_NEG"):
-            assert _is_count_metric(name), f"should be count: {name}"
-
-    def test_is_count_metric_case_insensitive(self):
-        """Count-metric detection is case-insensitive."""
-        for name in ("n", "tp", "tn", "fp", "fn", "pos", "neg", "Tp", "Fp"):
-            assert _is_count_metric(name), f"case variant should be count: {name}"
-
-
-# ===========================================================================
 # TestStylingCSS  — verifies that the correct background-colors are applied
 # ===========================================================================
 
@@ -156,62 +118,44 @@ class TestStylingCSS:
     filtering both work correctly end-to-end.
     """
 
-    # -- count-metric exclusion/inclusion -----------------------------------
+    # -- ranking follows direction, not metric names ------------------------
 
-    def test_count_only_no_styling_by_default(self):
-        """A feature with only count metric produces NO background-color by default."""
-        feature = _make_feature("N", {"a": 100.0, "b": 200.0, "c": 300.0})
-        html = _render_html(
-            feature.style_dataframe(rank=True, include_count_metrics=False)
-        )
-        assert "background-color" not in html, (
-            "count-only column should have no background-color by default"
-        )
+    def test_count_without_direction_is_unranked(self):
+        """A count metric declares direction="none", so it is never ranked."""
+        feature = _make_feature("N", {"a": 100.0, "b": 200.0, "c": 300.0}, "none")
+        html = _render_html(feature.style_dataframe(rank=True))
+        assert "background-color" not in html
 
-    def test_count_styled_when_flag_set(self):
-        """With include_count_metrics=True, count column receives background-color."""
-        feature = _make_feature("N", {"a": 100.0, "b": 200.0, "c": 300.0})
-        html = _render_html(
-            feature.style_dataframe(rank=True, include_count_metrics=True)
-        )
-        assert "background-color" in html, (
-            "count column should be styled when include_count_metrics=True"
-        )
+    def test_count_named_metric_with_direction_is_ranked(self):
+        """A metric is ranked by its direction, whatever its name looks like."""
+        feature = _make_feature("N", {"a": 100.0, "b": 200.0, "c": 300.0}, "higher")
+        html = _render_html(feature.style_dataframe(rank=True))
+        assert "background-color" in html
 
     # -- fpr/fnr/tpr treated as performance, not count ----------------------
 
     def test_fpr_styled_by_default(self):
-        """fpr is a performance metric and must be styled even with include_count_metrics=False."""
+        """fpr has a direction, so it is ranked (its name is no count name)."""
         feature = _make_feature("fpr", {"best": 0.10, "mid": 0.50, "worst": 0.90})
-        html = _render_html(
-            feature.style_dataframe(rank=True, include_count_metrics=False)
-        )
-        assert "background-color" in html, (
-            "fpr should be styled by default (not a count metric)"
-        )
+        html = _render_html(feature.style_dataframe(rank=True))
+        assert "background-color" in html, "fpr should be styled"
 
     def test_fnr_styled_by_default(self):
         """fnr is a performance metric and must be styled by default."""
         feature = _make_feature("fnr", {"best": 0.10, "mid": 0.50, "worst": 0.90})
-        html = _render_html(
-            feature.style_dataframe(rank=True, include_count_metrics=False)
-        )
+        html = _render_html(feature.style_dataframe(rank=True))
         assert "background-color" in html
 
     def test_tpr_styled_by_default(self):
         """tpr is a performance metric and must be styled by default."""
         feature = _make_feature("tpr", {"low": 0.70, "mid": 0.80, "high": 0.90})
-        html = _render_html(
-            feature.style_dataframe(rank=True, include_count_metrics=False)
-        )
+        html = _render_html(feature.style_dataframe(rank=True))
         assert "background-color" in html
 
     def test_tnr_styled_by_default(self):
         """tnr is a performance metric and must be styled by default."""
         feature = _make_feature("tnr", {"low": 0.70, "mid": 0.80, "high": 0.90})
-        html = _render_html(
-            feature.style_dataframe(rank=True, include_count_metrics=False)
-        )
+        html = _render_html(feature.style_dataframe(rank=True))
         assert "background-color" in html
 
     # -- lower-is-better inversion ------------------------------------------
@@ -269,7 +213,7 @@ class TestStylingCSS:
     # -- count excluded, performance included, together ----------------------
 
     def test_fpr_styled_n_excluded_together(self):
-        """Feature with fpr AND N: fpr gets colours, N does not (default)."""
+        """Feature with fpr AND N: fpr gets colours, N (direction "none") does not."""
         feature = FeatureEvaluation(name="test", label="Test")
         # Use integer N scores: they format as "100", "200", "300" (no decimals)
         for level_name, fpr_val, n_val in [
@@ -282,13 +226,11 @@ class TestStylingCSS:
                 name="fpr", label="FPR", score=fpr_val, direction="lower"
             )
             level.metrics["N"] = LevelMetric(
-                name="N", label="N", score=n_val, direction="higher"
+                name="N", label="N", score=n_val, direction="none"
             )
             feature.levels[level_name] = level
 
-        html_default = _render_html(
-            feature.style_dataframe(rank=True, include_count_metrics=False)
-        )
+        html_default = _render_html(feature.style_dataframe(rank=True))
         # fpr column is styled → background-color must appear
         assert "background-color" in html_default
 
@@ -298,33 +240,6 @@ class TestStylingCSS:
             assert cells_default.get(n_display, "") == "", (
                 f"N={n_display} should have no background-color by default"
             )
-
-    def test_n_styled_when_include_flag_with_fpr(self):
-        """With include_count_metrics=True, N column also gets styled."""
-        feature = FeatureEvaluation(name="test", label="Test")
-        # Integer N scores format as "100", "200", "300" (no decimals)
-        for level_name, fpr_val, n_val in [
-            ("a", 0.10, 100),
-            ("b", 0.50, 200),
-            ("c", 0.90, 300),
-        ]:
-            level = LevelEvaluation(name=level_name)
-            level.metrics["fpr"] = LevelMetric(
-                name="fpr", label="FPR", score=fpr_val, direction="lower"
-            )
-            level.metrics["N"] = LevelMetric(
-                name="N", label="N", score=n_val, direction="higher"
-            )
-            feature.levels[level_name] = level
-
-        cells = _parse_cell_styles(
-            _render_html(feature.style_dataframe(rank=True, include_count_metrics=True))
-        )
-        # At least one N cell should have a background-color
-        n_styled = [cells.get(k, "") for k in ("100", "200", "300")]
-        assert any("background-color" in s for s in n_styled), (
-            "N column should have background-color when include_count_metrics=True"
-        )
 
     # -- tie/small-sample stability -----------------------------------------
 
@@ -397,21 +312,19 @@ class TestStylingCSS:
         )
         assert "background-color" in html
 
-    def test_score_evaluation_count_excluded_by_default(self):
-        """ScoreEvaluation with count-only metric: no background-color by default."""
+    def test_score_evaluation_count_unranked(self):
+        """ScoreEvaluation with a count metric (direction "none"): no background-color."""
         score = ScoreEvaluation(name="risk_score", label="Risk Score")
         feature = FeatureEvaluation(name="gender", label="Gender")
         for level_name, n_val in [("male", 100.0), ("female", 120.0)]:
             level = LevelEvaluation(name=level_name)
             level.metrics["N"] = LevelMetric(
-                name="N", label="N", score=n_val, direction="higher"
+                name="N", label="N", score=n_val, direction="none"
             )
             feature.levels[level_name] = level
         score.features["gender"] = feature
 
-        html = _render_html(
-            score.style_dataframe(rank=True, include_count_metrics=False)
-        )
+        html = _render_html(score.style_dataframe(rank=True))
         assert "background-color" not in html
 
 

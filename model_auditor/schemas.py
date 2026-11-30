@@ -417,34 +417,16 @@ class LevelEvaluation:
             name=metric_name, label=metric_label, score=metric_score
         )
 
-    def update_intervals(
-        self, metric_intervals: dict[str, tuple[float, float]]
-    ) -> None:
-        """Update confidence intervals for existing metrics.
-
-        Args:
-            metric_intervals: Dictionary mapping metric names to (lower, upper) bounds.
-
-        Raises:
-            KeyError: A requested level or metric is absent.
-
-        Notes:
-            Mutates interval fields in place without changing diagnostic statuses.
-            Updates are not transactional: earlier entries can change before an error."""
-        for metric_name, confidence_interval in metric_intervals.items():
-            self.metrics[metric_name].interval = confidence_interval
-
     def _rows(self) -> list[tuple[str, LevelEvaluation]]:
         return [(self.name, self)]
 
     def to_dataframe(
-        self, n_decimals: int = 3, add_index: bool = False, metric_labels: bool = False
+        self, n_decimals: int = 3, metric_labels: bool = False
     ) -> pd.DataFrame:
         """Convert level evaluation to a pandas DataFrame.
 
         Args:
             n_decimals: Decimal places for display; default 3. Estimates are unchanged.
-            add_index: Ignored; default False, retained for API compatibility.
             metric_labels: Use display labels if True; default False uses stable IDs.
 
         Returns:
@@ -459,7 +441,6 @@ class LevelEvaluation:
         self,
         n_decimals: int = 3,
         metric_labels: bool = False,
-        include_count_metrics: bool = False,
         low_color: str = "#f8d7da",
         medium_color: str = "#fff3cd",
         high_color: str = "#d4edda",
@@ -473,8 +454,6 @@ class LevelEvaluation:
         Args:
             n_decimals: Decimal places for display; default 3. Estimates are unchanged.
             metric_labels: Use display labels if True; default False uses stable IDs.
-            include_count_metrics: False (default) excludes counts from ranks. True
-                permits them, but a known higher/lower direction is still required.
             low_color: Low-tier background; default #f8d7da.
             medium_color: Middle-tier background; default #fff3cd.
             high_color: Background color for high performance tier; default #d4edda.
@@ -492,7 +471,6 @@ class LevelEvaluation:
             self._rows(),
             n_decimals,
             metric_labels,
-            include_count_metrics,
             low_color,
             medium_color,
             high_color,
@@ -561,23 +539,6 @@ class FeatureEvaluation:
             )
             self.levels[level_name] = level_eval
 
-    def update_intervals(
-        self, level_name: str, metric_intervals: dict[str, tuple[float, float]]
-    ) -> None:
-        """Update confidence intervals for metrics at a specific level.
-
-        Args:
-            level_name: Name of the level to update.
-            metric_intervals: Dictionary mapping metric names to (lower, upper) bounds.
-
-        Raises:
-            KeyError: A requested level or metric is absent.
-
-        Notes:
-            Mutates interval fields in place without changing diagnostic statuses.
-            Updates are not transactional: earlier entries can change before an error."""
-        self.levels[level_name].update_intervals(metric_intervals=metric_intervals)
-
     def _rows(self) -> list[tuple[str, LevelEvaluation]]:
         return [(level.name, level) for level in self.levels.values()]
 
@@ -604,7 +565,6 @@ class FeatureEvaluation:
         self,
         n_decimals: int = 3,
         metric_labels: bool = False,
-        include_count_metrics: bool = False,
         low_color: str = "#f8d7da",
         medium_color: str = "#fff3cd",
         high_color: str = "#d4edda",
@@ -618,8 +578,6 @@ class FeatureEvaluation:
         Args:
             n_decimals: Decimal places for display; default 3. Estimates are unchanged.
             metric_labels: Use display labels if True; default False uses stable IDs.
-            include_count_metrics: False (default) excludes counts from ranks. True
-                permits them, but a known higher/lower direction is still required.
             low_color: Low-tier background; default #f8d7da.
             medium_color: Middle-tier background; default #fff3cd.
             high_color: Background color for high performance tier; default #d4edda.
@@ -637,7 +595,6 @@ class FeatureEvaluation:
             self._rows(),
             n_decimals,
             metric_labels,
-            include_count_metrics,
             low_color,
             medium_color,
             high_color,
@@ -825,7 +782,6 @@ class ScoreEvaluation:
         self,
         n_decimals: int = 3,
         metric_labels: bool = False,
-        include_count_metrics: bool = False,
         low_color: str = "#f8d7da",
         medium_color: str = "#fff3cd",
         high_color: str = "#d4edda",
@@ -839,8 +795,6 @@ class ScoreEvaluation:
         Args:
             n_decimals: Decimal places for display; default 3. Estimates are unchanged.
             metric_labels: Use display labels if True; default False uses stable IDs.
-            include_count_metrics: False (default) excludes counts from ranks. True
-                permits them, but a known higher/lower direction is still required.
             low_color: Low-tier background; default #f8d7da.
             medium_color: Middle-tier background; default #fff3cd.
             high_color: Background color for high performance tier; default #d4edda.
@@ -858,7 +812,6 @@ class ScoreEvaluation:
             self._rows(),
             n_decimals,
             metric_labels,
-            include_count_metrics,
             low_color,
             medium_color,
             high_color,
@@ -1066,10 +1019,6 @@ class ErrorEvaluation:
         self,
         n_decimals: int = 3,
         metric_labels: bool = False,
-        include_count_metrics: bool = False,
-        low_color: str = "#f8d7da",
-        medium_color: str = "#fff3cd",
-        high_color: str = "#d4edda",
     ) -> Styler:
         """Convert error evaluation to a styled pandas DataFrame for Jupyter display.
 
@@ -1088,11 +1037,6 @@ class ErrorEvaluation:
         Args:
             n_decimals: Decimal places used when formatting float cells.
             metric_labels: Passed through to to_dataframe().
-            include_count_metrics: Unused; kept for API consistency with other
-                style_dataframe() methods.
-            low_color: Ignored compatibility argument; default #f8d7da.
-            medium_color: Ignored compatibility argument; default #fff3cd.
-            high_color: Ignored compatibility argument; default #d4edda.
 
         Returns:
             A neutrally formatted pandas Styler. Enrichment has no universal
