@@ -85,7 +85,7 @@ The core evaluates fixed binary predictions: ranking, decisions, probability acc
 examples, and the curated documentation subset (`DOCUMENTATION_EXAMPLES`).
 Each example stores its generating script. Bundles include those scripts and
 the shared data and rendering modules under `sources/`, with verified hashes.
-The tracked `catalog.json` declares the required files for each example.
+The tracked `catalog.json` declares the required files for each example; it is generated from `EXAMPLES` with `python -m validation.visuals.catalog --write`, and a test fails when it is stale.
 
 ```bash
 # Browsable local gallery (ignored by Git, written to artifacts/visuals/)

@@ -4,8 +4,17 @@ name: Visual gallery
 # a bundled DejaVu Sans font, a fixed viewport, and fixed image dimensions.
 # Rendering failures surface here independently of the numerical test jobs.
 
+# Pull requests render only when a visual surface or this pipeline changes.
+# The release workflow always renders.
 on:
   pull_request:
+    paths:
+      - 'model_auditor/plotting/**'
+      - 'model_auditor/_styling.py'
+      - 'model_auditor/schemas.py'
+      - 'validation/__init__.py'
+      - 'validation/visuals/**'
+      - '.github/workflows/visuals.yml'
   workflow_dispatch:
 
 permissions:

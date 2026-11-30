@@ -31,7 +31,7 @@ from validation.visuals.examples import (
     Example,
     run_example,
 )
-from validation.visuals.manifest import verify_bundle
+from validation.visuals.manifest import hash_file, verify_bundle
 
 DEFAULT_OUTPUT = Path("artifacts/visuals")
 
@@ -107,12 +107,12 @@ def _manifest_entry(result: ExampleResult) -> dict[str, Any]:
             "name": artifact["name"],
             "type": artifact["type"],
             "file": f"{result.example.slug}/{artifact['file']}",
-            "sha256": render.sha256_file(path),
+            "sha256": hash_file(path),
         }
         if artifact.get("screenshot"):
             shot = result.directory / artifact["screenshot"]
             entry["screenshot"] = f"{result.example.slug}/{artifact['screenshot']}"
-            entry["screenshot_sha256"] = render.sha256_file(shot)
+            entry["screenshot_sha256"] = hash_file(shot)
         outputs.append(entry)
     return {
         "slug": result.example.slug,
@@ -171,9 +171,7 @@ def build_gallery(
         target = output_dir / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
-        source_files.append(
-            {"file": relative.as_posix(), "sha256": render.sha256_file(target)}
-        )
+        source_files.append({"file": relative.as_posix(), "sha256": hash_file(target)})
     use_browser = screenshots or verify_browser
     if use_browser and not render.playwright_available():
         if screenshots or require_browser:
@@ -181,6 +179,8 @@ def build_gallery(
                 "Browser rendering was requested but Playwright is not installed."
             )
         use_browser = False
+    if require_browser and not use_browser:
+        raise RuntimeError("Browser rendering verification is required but disabled.")
 
     results: list[ExampleResult] = []
     for example in examples:
@@ -203,16 +203,6 @@ def build_gallery(
                     artifact["screenshot"] = shot_name
         results.append(ExampleResult(example, directory, artifacts))
 
-    rendered = [result.example.slug for result in results]
-    expected = [example.slug for example in examples]
-    if rendered != expected:  # pragma: no cover - defensive completeness gate
-        raise RuntimeError(
-            f"Gallery completeness check failed: rendered {rendered!r}, "
-            f"expected {expected!r}."
-        )
-    if require_browser and not use_browser:  # pragma: no cover - CI gate
-        raise RuntimeError("Browser rendering verification is required but disabled.")
-
     _write_index(results, output_dir)
     manifest = {
         "schema_version": 1,
@@ -232,7 +222,7 @@ def build_gallery(
         "source_files": source_files,
         "catalog_file": "sources/validation/visuals/catalog.json",
         "index_file": "index.html",
-        "index_sha256": render.sha256_file(output_dir / "index.html"),
+        "index_sha256": hash_file(output_dir / "index.html"),
         "examples": [_manifest_entry(result) for result in results],
     }
     (output_dir / "manifest.json").write_text(
