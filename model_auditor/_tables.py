@@ -1,13 +1,24 @@
-"""Presentation helpers for formatted evaluation tables."""
+"""Private table builders behind the result classes' DataFrame exports.
+
+Level, feature and score results all reduce to a list of rows, each pairing an
+index key with one ``LevelEvaluation``. A scalar key gives a flat index; tuple
+keys give an unnamed MultiIndex. ``format_table`` and ``style_table`` build
+every formatted and styled table from those rows.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Hashable, Sequence
 from typing import TYPE_CHECKING
 
 import pandas as pd
 
 if TYPE_CHECKING:
-    from model_auditor.schemas import ErrorEvaluation
+    from pandas.io.formats.style import Styler
+
+    from model_auditor.schemas import ErrorEvaluation, LevelEvaluation, LevelMetric
+
+Rows = Sequence[tuple[Hashable, "LevelEvaluation"]]
 
 
 def _is_count_metric(metric_name: str) -> bool:
@@ -47,6 +58,54 @@ def _is_count_metric(metric_name: str) -> bool:
     return metric_name_upper in count_metrics
 
 
+def _key(metric: LevelMetric, metric_labels: bool) -> str:
+    return metric.label if metric_labels else metric.name
+
+
+def _cell(metric: LevelMetric, n_decimals: int) -> str:
+    if metric.interval is not None:
+        lower, upper = metric.interval
+        return (
+            f"{metric.score:.{n_decimals}f} "
+            f"({lower:.{n_decimals}f}, {upper:.{n_decimals}f})"
+        )
+    if isinstance(metric.score, float):
+        return f"{metric.score:.{n_decimals}f}"
+    return f"{metric.score:,}"  # integer counts get thousands separators
+
+
+def _frame(records: list[dict], keys: list[Hashable]) -> pd.DataFrame:
+    if not records:
+        return pd.DataFrame()
+    index = (
+        pd.MultiIndex.from_tuples(keys)
+        if isinstance(keys[0], tuple)
+        else pd.Index(keys)
+    )
+    frame = pd.DataFrame(records, index=index)
+    if frame.columns.empty:
+        frame.columns = pd.RangeIndex(0)
+    return frame
+
+
+def format_table(rows: Rows, n_decimals: int, metric_labels: bool) -> pd.DataFrame:
+    """Formatted strings, one row per level and one column per metric.
+
+    Columns follow first appearance; a metric absent at a level is NaN. A
+    tested metric adds a "<metric> test" column right after it.
+    """
+    records = []
+    for _, level in rows:
+        record: dict[str, str] = {}
+        for metric in level.metrics.values():
+            key = _key(metric, metric_labels)
+            record[key] = _cell(metric, n_decimals)
+            if metric.hypothesis is not None:
+                record[f"{key} test"] = metric.hypothesis.summary(n_decimals)
+        records.append(record)
+    return _frame(records, [key for key, _ in rows])
+
+
 def _tier_styles(
     values: pd.Series,
     lower_better: bool,
@@ -72,69 +131,50 @@ def _tier_styles(
     ]
 
 
-def _apply_tier_styling(
-    display_df: pd.DataFrame,
-    numeric_df: pd.DataFrame,
-    metric_names: list[str],
-    include_count_metrics: bool = False,
-    low_color: str = "#f8d7da",
-    medium_color: str = "#fff3cd",
-    high_color: str = "#d4edda",
-    rank: bool = False,
-    directions: dict[str, str | None] | None = None,
-) -> pd.io.formats.style.Styler:
-    """Apply tier-based coloring to a DataFrame.
+def style_table(
+    rows: Rows,
+    n_decimals: int,
+    metric_labels: bool,
+    include_count_metrics: bool,
+    low_color: str,
+    medium_color: str,
+    high_color: str,
+    rank: bool,
+) -> Styler:
+    """The formatted table as a Styler; see LevelEvaluation.style_dataframe.
 
-    Args:
-        display_df: DataFrame with formatted display values (strings).
-        numeric_df: DataFrame with raw numeric values for tier classification.
-        metric_names: List of metric names to apply styling to.
-        include_count_metrics: If True, include count metrics in styling.
-        low_color: Background color for low performance tier.
-        medium_color: Background color for medium performance tier.
-        high_color: Background color for high performance tier.
-
-    Returns:
-        A pandas Styler object with tier-based coloring applied.
+    With rank=True, each metric with a "higher" or "lower" direction is ranked
+    within the first index level (a feature), never across features.
     """
+    display = format_table(rows, n_decimals, metric_labels)
     if not rank:
-        return display_df.style
+        return display.style
 
-    # Initialize style matrix with all empty strings
-    style_df = pd.DataFrame("", index=display_df.index, columns=display_df.columns)
+    scores: list[dict[str, float]] = []
+    directions: dict[str, str | None] = {}
+    for _, level in rows:
+        scores.append({})
+        for metric in level.metrics.values():
+            key = _key(metric, metric_labels)
+            scores[-1][key] = metric.score
+            directions[key] = metric.direction
+    numeric = pd.DataFrame(scores, index=display.index)
 
-    for metric_name in metric_names:
-        if metric_name not in display_df.columns:
-            continue
-
-        # Skip count metrics unless explicitly included
-        if not include_count_metrics and _is_count_metric(metric_name):
-            continue
-
-        # Get the numeric values for this metric
-        numeric_values = numeric_df[metric_name]
-
-        # Determine if this is a lower-is-better metric
-        direction = (directions or {}).get(metric_name)
+    styles = pd.DataFrame("", index=display.index, columns=display.columns)
+    for key, direction in directions.items():
         if direction not in {"higher", "lower"}:
             continue
-        lower_better = direction == "lower"
-
-        if isinstance(numeric_values.index, pd.MultiIndex):
-            # Rank within a feature, never against unrelated grouping variables.
-            styles = numeric_values.groupby(level=0, sort=False).transform(
-                lambda values: _tier_styles(
-                    values, lower_better, low_color, medium_color, high_color
-                )
+        if not include_count_metrics and _is_count_metric(key):
+            continue
+        colors = (direction == "lower", low_color, medium_color, high_color)
+        values = numeric[key]
+        if isinstance(values.index, pd.MultiIndex):
+            styles[key] = values.groupby(level=0, sort=False).transform(
+                lambda group: _tier_styles(group, *colors)
             )
-            style_df[metric_name] = styles
         else:
-            style_df[metric_name] = _tier_styles(
-                numeric_values, lower_better, low_color, medium_color, high_color
-            )
-
-    # Create and return the Styler
-    return display_df.style.apply(lambda x: style_df, axis=None)
+            styles[key] = _tier_styles(values, *colors)
+    return display.style.apply(lambda _: styles, axis=None)
 
 
 def style_dataframe(
@@ -145,7 +185,7 @@ def style_dataframe(
     low_color: str = "#f8d7da",
     medium_color: str = "#fff3cd",
     high_color: str = "#d4edda",
-) -> pd.io.formats.style.Styler:
+) -> Styler:
     """Render style dataframe; see the public method for options."""
     numeric_df = evaluation.to_dataframe(metric_labels=metric_labels)
     if numeric_df.empty:
@@ -183,7 +223,7 @@ def style_dataframe(
             for idx in numeric_df.index:
                 or_val = numeric_df.loc[idx, col]
                 if pd.isna(or_val):
-                    formatted.append("\u2014")
+                    formatted.append("—")
                 else:
                     lo = (
                         numeric_df.loc[idx, ci_lower_col]
@@ -205,13 +245,12 @@ def style_dataframe(
         elif metric in ("N", "N_pos", "N_neg"):
             # Integer counts: thousands separator, em dash for NaN.
             display_df[col] = [
-                "\u2014" if pd.isna(v) else f"{int(v):,}" for v in numeric_df[col]
+                "—" if pd.isna(v) else f"{int(v):,}" for v in numeric_df[col]
             ]
         else:
             # Percentages and ratios: fixed decimal, em dash for NaN.
             display_df[col] = [
-                "\u2014" if pd.isna(v) else f"{v:.{n_decimals}f}"
-                for v in numeric_df[col]
+                "—" if pd.isna(v) else f"{v:.{n_decimals}f}" for v in numeric_df[col]
             ]
 
     return display_df.style

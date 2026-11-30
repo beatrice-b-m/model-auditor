@@ -273,6 +273,12 @@ D | nan | nan | nan | nan
     def test_empty_feature(self):
         empty = FeatureEvaluation(name="group", label="Group")
         pd.testing.assert_frame_equal(empty.to_dataframe(), pd.DataFrame())
+        pd.testing.assert_frame_equal(
+            empty.to_dataframe(add_index=True), pd.DataFrame()
+        )
+        score = ScoreEvaluation(name="score", label="Risk")
+        score.features["group"] = empty
+        pd.testing.assert_frame_equal(score.to_dataframe(), pd.DataFrame())
 
 
 # ---------------------------------------------------------------------------

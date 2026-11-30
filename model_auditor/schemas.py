@@ -12,14 +12,14 @@ outcomes at each level of aggregation, with their DataFrame exports.
 from __future__ import annotations
 
 from collections.abc import Mapping as _Mapping
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Optional, Union
 
 import numpy as np
 import pandas as pd
 
-from model_auditor._styling import _apply_tier_styling
-from model_auditor._styling import style_dataframe as _style_error_table
+from model_auditor import _tables
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -434,6 +434,9 @@ class LevelEvaluation:
         for metric_name, confidence_interval in metric_intervals.items():
             self.metrics[metric_name].interval = confidence_interval
 
+    def _rows(self) -> list[tuple[str, LevelEvaluation]]:
+        return [(self.name, self)]
+
     def to_dataframe(
         self, n_decimals: int = 3, add_index: bool = False, metric_labels: bool = False
     ) -> pd.DataFrame:
@@ -450,26 +453,7 @@ class LevelEvaluation:
             A tested comparison metric adds a "<metric> test" column after it,
             such as "reject_null (p=0.012)".
         """
-        metric_data: dict[str, str] = dict()
-        for metric in self.metrics.values():
-            # get the key name for the current metric (label if metric_labels is True)
-            metric_key: str = metric.label if metric_labels else metric.name
-
-            if metric.interval is not None:
-                metric_data[metric_key] = (
-                    f"{metric.score:.{n_decimals}f} ({metric.interval[0]:.{n_decimals}f}, {metric.interval[1]:.{n_decimals}f})"
-                )
-            elif isinstance(metric.score, float):
-                metric_data[metric_key] = f"{metric.score:.{n_decimals}f}"
-            else:
-                # integer scores (default to comma delimited for now)
-                metric_data[metric_key] = f"{metric.score:,}"
-            if metric.hypothesis is not None:
-                metric_data[f"{metric_key} test"] = metric.hypothesis.summary(
-                    n_decimals
-                )
-
-        return pd.DataFrame(metric_data, index=[self.name])
+        return _tables.format_table(self._rows(), n_decimals, metric_labels)
 
     def style_dataframe(
         self,
@@ -504,34 +488,15 @@ class LevelEvaluation:
         Raises:
             ImportError: The optional styling dependency is unavailable.
         """
-        # Build the display DataFrame (same as to_dataframe)
-        display_df = self.to_dataframe(
-            n_decimals=n_decimals, metric_labels=metric_labels
-        )
-
-        # Build parallel numeric DataFrame for styling decisions
-        numeric_data = {}
-        metric_names = []
-        for metric in self.metrics.values():
-            metric_key = metric.label if metric_labels else metric.name
-            numeric_data[metric_key] = metric.score
-            metric_names.append(metric_key)
-        numeric_df = pd.DataFrame(numeric_data, index=[self.name])
-
-        # Apply tier styling
-        return _apply_tier_styling(
-            display_df=display_df,
-            numeric_df=numeric_df,
-            metric_names=metric_names,
-            include_count_metrics=include_count_metrics,
-            low_color=low_color,
-            medium_color=medium_color,
-            high_color=high_color,
-            rank=rank,
-            directions={
-                m.label if metric_labels else m.name: m.direction
-                for m in self.metrics.values()
-            },
+        return _tables.style_table(
+            self._rows(),
+            n_decimals,
+            metric_labels,
+            include_count_metrics,
+            low_color,
+            medium_color,
+            high_color,
+            rank,
         )
 
 
@@ -613,6 +578,9 @@ class FeatureEvaluation:
             Updates are not transactional: earlier entries can change before an error."""
         self.levels[level_name].update_intervals(metric_intervals=metric_intervals)
 
+    def _rows(self) -> list[tuple[str, LevelEvaluation]]:
+        return [(level.name, level) for level in self.levels.values()]
+
     def to_dataframe(
         self, n_decimals: int = 3, add_index: bool = False, metric_labels: bool = False
     ) -> pd.DataFrame:
@@ -627,16 +595,10 @@ class FeatureEvaluation:
             New DataFrame of formatted strings with levels in dictionary order
             as rows and metrics as columns. Does not mutate stored estimates.
         """
-        data: list[pd.DataFrame] = []
-        for level_data in self.levels.values():
-            data.append(
-                level_data.to_dataframe(
-                    n_decimals=n_decimals, metric_labels=metric_labels
-                )
-            )
-
-        frame = pd.concat(data, axis=0) if data else pd.DataFrame()
-        return pd.concat({self.label: frame}) if add_index else frame
+        rows = self._rows()
+        if add_index:
+            rows = [((self.label, key), level) for key, level in rows]
+        return _tables.format_table(rows, n_decimals, metric_labels)
 
     def style_dataframe(
         self,
@@ -671,40 +633,15 @@ class FeatureEvaluation:
         Raises:
             ImportError: The optional styling dependency is unavailable.
         """
-        # Build the display DataFrame (same as to_dataframe)
-        display_df = self.to_dataframe(
-            n_decimals=n_decimals, metric_labels=metric_labels
-        )
-
-        # Build parallel numeric DataFrame for styling decisions
-        numeric_data_list = []
-        metric_names = set()
-
-        for level_eval in self.levels.values():
-            level_numeric = {}
-            for metric in level_eval.metrics.values():
-                metric_key = metric.label if metric_labels else metric.name
-                level_numeric[metric_key] = metric.score
-                metric_names.add(metric_key)
-            numeric_data_list.append(level_numeric)
-
-        numeric_df = pd.DataFrame(numeric_data_list, index=display_df.index)
-
-        # Apply tier styling
-        return _apply_tier_styling(
-            display_df=display_df,
-            numeric_df=numeric_df,
-            metric_names=list(metric_names),
-            include_count_metrics=include_count_metrics,
-            low_color=low_color,
-            medium_color=medium_color,
-            high_color=high_color,
-            rank=rank,
-            directions={
-                m.label if metric_labels else m.name: m.direction
-                for level in self.levels.values()
-                for m in level.metrics.values()
-            },
+        return _tables.style_table(
+            self._rows(),
+            n_decimals,
+            metric_labels,
+            include_count_metrics,
+            low_color,
+            medium_color,
+            high_color,
+            rank,
         )
 
 
@@ -727,14 +664,26 @@ _HYPOTHESIS_COLUMNS = (
 )
 
 
-def _hypothesis_columns(result: Optional[HypothesisTestResult]) -> dict[str, Any]:
+def _hypothesis_column_names(tests: set[str]) -> tuple[str, ...]:
+    """Hypothesis columns for the tests that ran: none, or only those they fill."""
+    if not tests:
+        return ()
+    drop = set() if "equivalence" in tests else set(_EQUIVALENCE_COLUMNS)
+    if tests == {"equivalence"}:
+        drop |= {"null_boundary", "one_sided_bound"}
+    return tuple(name for name in _HYPOTHESIS_COLUMNS if name not in drop)
+
+
+def _hypothesis_columns(
+    result: Optional[HypothesisTestResult], names: tuple[str, ...]
+) -> dict[str, Any]:
     nan = float("nan")
     if result is None:
         text = {"test", "test_direction", "decision", "decision_status"}
-        return {name: None if name in text else nan for name in _HYPOTHESIS_COLUMNS}
+        return {name: None if name in text else nan for name in names}
     boundaries = result.equivalence_boundaries or (nan, nan)
     bounds = result.equivalence_bounds or (nan, nan)
-    return dict(
+    values = dict(
         zip(
             _HYPOTHESIS_COLUMNS,
             [
@@ -751,6 +700,7 @@ def _hypothesis_columns(result: Optional[HypothesisTestResult]) -> dict[str, Any
             ],
         )
     )
+    return {name: values[name] for name in names}
 
 
 @dataclass
@@ -806,57 +756,51 @@ class ScoreEvaluation:
             fixed column schema. Nested metric parameters and attrs["metadata"]
             are deep-copied; editing the frame does not update result objects.
             File formats may drop attrs."""
-        from copy import deepcopy
-
-        rows = []
-        for feature in self.features.values():
-            for level in feature.levels.values():
-                for metric in level.metrics.values():
-                    rows.append(
-                        {
-                            "score": self.name,
-                            "feature": feature.name,
-                            "level": level.name,
-                            "metric": metric.name,
-                            "estimate": metric.score,
-                            "lower": metric.interval[0]
-                            if metric.interval
-                            else float("nan"),
-                            "upper": metric.interval[1]
-                            if metric.interval
-                            else float("nan"),
-                            "status": metric.status,
-                            "interval_status": metric.interval_status,
-                            "interval_method": metric.interval_method,
-                            "denominator": metric.denominator,
-                            "requested_resamples": metric.requested_resamples,
-                            "valid_resamples": metric.valid_resamples,
-                            "nonfinite_resamples": metric.nonfinite_resamples,
-                            "direction": metric.direction,
-                            "parameters": deepcopy(metric.parameters),
-                            **_hypothesis_columns(metric.hypothesis),
-                            "excluded_n": feature.excluded_n,
-                            "total_n": feature.total_n,
-                            **level.support,
-                        }
-                    )
-        frame = pd.DataFrame(rows)
-        tests = {
-            metric.hypothesis.test
+        entries = [
+            (feature, level, metric)
             for feature in self.features.values()
             for level in feature.levels.values()
             for metric in level.metrics.values()
-            if metric.hypothesis is not None
-        }
-        if tests:
-            drop = [] if "equivalence" in tests else list(_EQUIVALENCE_COLUMNS)
-            if tests == {"equivalence"}:
-                drop += ["null_boundary", "one_sided_bound"]
-            frame = frame.drop(columns=drop, errors="ignore")
-        else:
-            frame = frame.drop(columns=list(_HYPOTHESIS_COLUMNS), errors="ignore")
+        ]
+        test_columns = _hypothesis_column_names(
+            {m.hypothesis.test for *_, m in entries if m.hypothesis is not None}
+        )
+        frame = pd.DataFrame(
+            [
+                {
+                    "score": self.name,
+                    "feature": feature.name,
+                    "level": level.name,
+                    "metric": metric.name,
+                    "estimate": metric.score,
+                    "lower": metric.interval[0] if metric.interval else float("nan"),
+                    "upper": metric.interval[1] if metric.interval else float("nan"),
+                    "status": metric.status,
+                    "interval_status": metric.interval_status,
+                    "interval_method": metric.interval_method,
+                    "denominator": metric.denominator,
+                    "requested_resamples": metric.requested_resamples,
+                    "valid_resamples": metric.valid_resamples,
+                    "nonfinite_resamples": metric.nonfinite_resamples,
+                    "direction": metric.direction,
+                    "parameters": deepcopy(metric.parameters),
+                    **_hypothesis_columns(metric.hypothesis, test_columns),
+                    "excluded_n": feature.excluded_n,
+                    "total_n": feature.total_n,
+                    **level.support,
+                }
+                for feature, level, metric in entries
+            ]
+        )
         frame.attrs["metadata"] = deepcopy(self.metadata)
         return frame
+
+    def _rows(self) -> list[tuple[tuple[str, str], LevelEvaluation]]:
+        return [
+            ((feature.label, level.name), level)
+            for feature in self.features.values()
+            for level in feature.levels.values()
+        ]
 
     def to_dataframe(
         self, n_decimals: int = 3, add_index: bool = False, metric_labels: bool = False
@@ -872,16 +816,10 @@ class ScoreEvaluation:
             New DataFrame of formatted strings, hierarchical (feature label,
             level) index and metric columns, in stored order; no result mutation.
         """
-        data: list[pd.DataFrame] = []
-        for feature_data in self.features.values():
-            data.append(
-                feature_data.to_dataframe(
-                    n_decimals=n_decimals, add_index=True, metric_labels=metric_labels
-                )
-            )
-
-        frame = pd.concat(data, axis=0) if data else pd.DataFrame()
-        return pd.concat({self.label: frame}) if add_index else frame
+        rows = self._rows()
+        if add_index:
+            rows = [((self.label, *key), level) for key, level in rows]
+        return _tables.format_table(rows, n_decimals, metric_labels)
 
     def style_dataframe(
         self,
@@ -916,42 +854,15 @@ class ScoreEvaluation:
         Raises:
             ImportError: The optional styling dependency is unavailable.
         """
-        # Build the display DataFrame (same as to_dataframe)
-        display_df = self.to_dataframe(
-            n_decimals=n_decimals, metric_labels=metric_labels
-        )
-
-        # Build parallel numeric DataFrame for styling decisions
-        numeric_data_list = []
-        metric_names = set()
-
-        for feature_eval in self.features.values():
-            for level_eval in feature_eval.levels.values():
-                level_numeric = {}
-                for metric in level_eval.metrics.values():
-                    metric_key = metric.label if metric_labels else metric.name
-                    level_numeric[metric_key] = metric.score
-                    metric_names.add(metric_key)
-                numeric_data_list.append(level_numeric)
-
-        numeric_df = pd.DataFrame(numeric_data_list, index=display_df.index)
-
-        # Apply tier styling
-        return _apply_tier_styling(
-            display_df=display_df,
-            numeric_df=numeric_df,
-            metric_names=list(metric_names),
-            include_count_metrics=include_count_metrics,
-            low_color=low_color,
-            medium_color=medium_color,
-            high_color=high_color,
-            rank=rank,
-            directions={
-                m.label if metric_labels else m.name: m.direction
-                for feature in self.features.values()
-                for level in feature.levels.values()
-                for m in level.metrics.values()
-            },
+        return _tables.style_table(
+            self._rows(),
+            n_decimals,
+            metric_labels,
+            include_count_metrics,
+            low_color,
+            medium_color,
+            high_color,
+            rank,
         )
 
     def plot_metric_intervals(
@@ -1098,8 +1009,6 @@ class ErrorEvaluation:
             Nested metric parameters and attrs["metadata"] are deep-copied; editing
             the frame does not update result objects. File formats may drop attrs.
             Adds confusion_group and uses the original score ID across groups."""
-        from copy import deepcopy
-
         frames = []
         for group, evaluation in self.groups.items():
             frame = evaluation.to_numeric_dataframe()
@@ -1302,7 +1211,7 @@ class ErrorEvaluation:
             A neutrally formatted pandas Styler. Enrichment has no universal
             performance direction.
         """
-        return _style_error_table(
+        return _tables.style_dataframe(
             self,
             n_decimals,
             metric_labels,
