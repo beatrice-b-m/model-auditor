@@ -6,7 +6,6 @@ from collections.abc import Sequence as _Sequence
 from typing import TYPE_CHECKING, Optional
 
 import numpy as np
-import pandas as pd
 from numpy.typing import NDArray as _NDArray
 
 from model_auditor._evaluation import prepare_feature_levels
@@ -88,26 +87,22 @@ def plot_score_distributions(
     plots: dict[str, tuple] = {}
 
     for fname in selected_features:
-        prepare_feature_levels(auditor.data, fname)
         feature = auditor.features[fname]
         feature_label = feature.label if feature.label is not None else feature.name
         feature_col = feature.name
 
-        # Drop rows where the feature value or score value is null.
-        feature_slice = auditor.data.dropna(subset=[feature_col, score.name]).copy()
-
-        # Determine level order, honouring categorical dtype when present.
-        is_categorical = isinstance(
-            feature_slice[feature_col].dtype, pd.CategoricalDtype
-        )
-        if is_categorical:
-            declared = [
-                str(c) for c in feature_slice[feature_col].cat.categories.tolist()
-            ]
-            observed = set(feature_slice[feature_col].astype(str).unique())
-            levels = [c for c in declared if c in observed]
+        # The shared preparation drops missing feature values, stringifies
+        # non-categorical levels and rejects ambiguous labels; missing scores
+        # are dropped here. categories is the declared order, or None.
+        feature_slice, categories = prepare_feature_levels(auditor.data, feature_col)
+        feature_slice = feature_slice.dropna(subset=[score.name])
+        str_col = feature_slice[feature_col].astype(str)
+        if categories is not None:
+            observed = set(str_col)
+            levels = [c for c in categories if c in observed]
         else:
-            levels = feature_slice[feature_col].astype(str).drop_duplicates().tolist()
+            # First appearance, unlike the sorted evaluation tables.
+            levels = str_col.drop_duplicates().tolist()
 
         if not levels:
             raise ValueError(
@@ -132,7 +127,6 @@ def plot_score_distributions(
         # plt.subplots returns a bare Axes when nrows=1; normalise to ndarray.
         axes: np.ndarray = np.atleast_1d(axes_raw)
 
-        str_col = feature_slice[feature_col].astype(str)
         for ax, level_name in zip(axes, levels):
             level_rows = feature_slice.loc[str_col == level_name]
             if split_classes:
