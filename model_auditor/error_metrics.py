@@ -24,9 +24,13 @@ class AuditorErrorMetric(Protocol):
     Attributes:
         name: Unique identifier used as the dict key in result objects.
         label: Human-readable display name.
-        ci_eligible: Whether intervals may be attempted. Custom metrics use
-            diagnosed bootstrap intervals; the built-in OddsRatio can use
-            conditional exact intervals with IID auto inference.
+        ci_eligible: Whether intervals may be attempted.
+        exact_interval: Optional analytic interval the metric supports. The only
+            value is "conditional_odds_ratio", which OddsRatio and its subclasses
+            declare; IID auto inference then uses the conditional exact interval
+            for the 2x2 table. Without it, intervals are diagnosed bootstrap
+            intervals.
+        parameters: Optional mapping recorded in result metadata.
     """
 
     name: str
@@ -100,6 +104,7 @@ class OddsRatio(AuditorErrorMetric):
     name: str = "odds_ratio"
     label: str = "Odds Ratio"
     ci_eligible: bool = True
+    exact_interval: str = "conditional_odds_ratio"
 
     def compute(
         self,

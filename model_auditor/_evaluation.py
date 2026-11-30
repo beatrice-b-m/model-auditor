@@ -11,7 +11,7 @@ import pandas as pd
 from scipy.stats import binomtest, norm
 from scipy.stats.contingency import odds_ratio
 
-from model_auditor.error_metrics import AuditorErrorMetric, OddsRatio
+from model_auditor.error_metrics import AuditorErrorMetric
 from model_auditor.metric_inputs import CONFUSION_GROUPS
 from model_auditor.metrics import AuditorMetric
 from model_auditor.schemas import (
@@ -189,25 +189,30 @@ def describe_metric(metric: AuditorMetric, *, validate: bool = True) -> MetricIn
     )
 
 
-def _validate_metric(metric: AuditorMetric) -> None:
+def _validate_common(metric: object, kind: str) -> str:
+    """Check the attributes metrics and error metrics share; return the name."""
     if inspect.isclass(metric):
         raise ValueError(
-            f"Metric {metric.__name__!r} is a class; pass an instance such as "
+            f"{kind} {metric.__name__!r} is a class; pass an instance such as "
             f"{metric.__name__}()."
         )
     name = getattr(metric, "name", None)
     if not isinstance(name, str) or not name:
-        raise ValueError("Metric name must be a nonempty string.")
+        raise ValueError(f"{kind} name must be a nonempty string.")
     if not isinstance(getattr(metric, "label", None), str):
-        raise ValueError(f"Metric {name!r} label must be a string.")
+        raise ValueError(f"{kind} {name!r} label must be a string.")
+    if not isinstance(getattr(metric, "ci_eligible", None), (bool, np.bool_)):
+        raise ValueError(f"{kind} {name!r} ci_eligible must be True or False.")
+    return name
+
+
+def _validate_metric(metric: AuditorMetric) -> None:
+    name = _validate_common(metric, "Metric")
     inputs = getattr(metric, "inputs", None)
     if not isinstance(inputs, (list, tuple)) or not all(
         isinstance(item, str) for item in inputs
     ):
         raise ValueError(f"Metric {name!r} inputs must be a list of column names.")
-    ci_eligible = getattr(metric, "ci_eligible", None)
-    if not isinstance(ci_eligible, (bool, np.bool_)):
-        raise ValueError(f"Metric {name!r} ci_eligible must be True or False.")
     if not callable(getattr(metric, "data_call", None)):
         raise ValueError(f"Metric {name!r} needs a callable data_call.")
     scale = getattr(metric, "scale", 1.0)
@@ -223,6 +228,35 @@ def _validate_metric(metric: AuditorMetric) -> None:
     indicator = getattr(metric, "binomial_indicator", None)
     if indicator is not None and not isinstance(indicator, str):
         raise ValueError(f"Metric {name!r} binomial_indicator must name a column.")
+
+
+EXACT_ERROR_INTERVALS = frozenset({"conditional_odds_ratio"})
+"""Analytic intervals an error metric may declare through ``exact_interval``."""
+
+
+def describe_error_metric(metric: AuditorErrorMetric) -> dict[str, Any]:
+    """Validate an error metric and return its result-metadata record.
+
+    Raises:
+        ValueError: The metric is a class; its name or label is not a string;
+            ci_eligible is not a bool; compute is not callable; or
+            exact_interval is set to an unknown value.
+    """
+    name = _validate_common(metric, "Error metric")
+    if not callable(getattr(metric, "compute", None)):
+        raise ValueError(f"Error metric {name!r} needs a callable compute.")
+    exact = getattr(metric, "exact_interval", None)
+    if exact is not None and exact not in EXACT_ERROR_INTERVALS:
+        raise ValueError(
+            f"Error metric {name!r} exact_interval must be None or one of "
+            f"{sorted(EXACT_ERROR_INTERVALS)!r}."
+        )
+    return {
+        "name": name,
+        "label": metric.label,
+        "parameters": deepcopy(getattr(metric, "parameters", {})),
+        "exact_interval": exact,
+    }
 
 
 def _analytic_allowed(config: InferenceConfig) -> bool:
@@ -491,7 +525,7 @@ def _error_point_estimates(
         n_bootstraps is not None
         and metric.ci_eligible
         and _analytic_allowed(config)
-        and type(metric) is OddsRatio
+        and getattr(metric, "exact_interval", None) == "conditional_odds_ratio"
     )
     resampled = n_bootstraps is not None and metric.ci_eligible and not analytic
     out: dict[str, ErrorFeatureResult] = {}
