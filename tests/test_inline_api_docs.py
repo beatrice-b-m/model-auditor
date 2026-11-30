@@ -142,7 +142,8 @@ def test_dataclass_fields_have_source_hover_documentation(module_name):
             if not isinstance(field, ast.AnnAssign):
                 continue
             qualname = f"{module_name}.{cls.name}.{field.target.id}"
-            assert field.target.id in listed, f"{qualname} not in class Args"
+            private = field.target.id.startswith("_")
+            assert private or field.target.id in listed, f"{qualname} not in Args"
             following = cls.body[index + 1]
             assert isinstance(following, ast.Expr)
             assert isinstance(following.value, ast.Constant)

@@ -203,6 +203,20 @@ class TestEvaluateErrorsStructure:
     def test_support_counts(self, plain, group, level, n):
         assert plain.support_data[group]["gender"][level]["n"] == n
 
+    def test_support_data_is_derived_and_read_only(self, plain):
+        support = plain.support_data
+        female = support["tp"]["gender"]["Female"]
+        group_n = sum(level["n"] for level in support["tp"]["gender"].values())
+        assert female["pct_overall"] == female["n"] / plain.global_total_n
+        assert female["pct_group"] == female["n"] / group_n
+        support["tp"]["gender"]["Female"]["n"] = -1
+        assert plain.support_data["tp"]["gender"]["Female"]["n"] == 4
+        with pytest.raises(AttributeError):
+            plain.support_data = {}
+        with pytest.raises(TypeError):
+            ErrorEvaluation(name="s", label="S", threshold=0.5, support_data={})
+        assert ErrorEvaluation(name="s", label="S", threshold=0.5).support_data == {}
+
     def test_each_group_is_score_evaluation(self, plain):
         for group_eval in plain.groups.values():
             assert isinstance(group_eval, ScoreEvaluation)

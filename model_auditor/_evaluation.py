@@ -356,8 +356,8 @@ def evaluate_feature(
     return result
 
 
-ErrorFeatureResult = tuple[FeatureEvaluation, dict[str, dict[str, float]]]
-"""One feature's evaluation for one confusion group, and its group-count support."""
+ErrorFeatureResult = tuple[FeatureEvaluation, dict[str, int]]
+"""One feature's evaluation for one confusion group, and its rows per level."""
 
 
 def _estimate_status(score: float) -> str:
@@ -405,7 +405,7 @@ def _error_point_estimates(
             excluded_n=len(data) - len(full),
             total_n=len(data),
         )
-        support = {}
+        group_level_counts = {}
         for name in levels:
             count, group_count = full_counts.get(name, 0), group_counts.get(name, 0)
             estimate = metric.compute(group_count, len(group), count, len(full))
@@ -415,11 +415,7 @@ def _error_point_estimates(
             lm = level.metrics[metric.name]
             lm.status = _estimate_status(estimate)
             lm.direction = "none"
-            support[name] = {
-                "n": group_count,
-                "pct_overall": group_count / len(data) if len(data) else float("nan"),
-                "pct_group": group_count / len(group) if len(group) else float("nan"),
-            }
+            group_level_counts[name] = group_count
             if np.isnan(estimate):
                 lm.interval_status = "undefined_estimate"
             elif analytic:
@@ -434,7 +430,7 @@ def _error_point_estimates(
                 lm.interval_status = "ok"
             elif resampled:
                 pending.setdefault(group_col, []).append(name)
-        out[group_col] = (result, support)
+        out[group_col] = (result, group_level_counts)
     return out, pending
 
 
@@ -494,7 +490,7 @@ def evaluate_error_features(
     seeded results match evaluating each feature and group separately.
 
     Returns:
-        ``{group: {feature: (FeatureEvaluation, support)}}`` with groups in
+        ``{group: {feature: (FeatureEvaluation, rows per level)}}`` with groups in
         ``CONFUSION_GROUPS`` order and features in input order.
     """
     results: dict[str, dict[str, ErrorFeatureResult]] = {
